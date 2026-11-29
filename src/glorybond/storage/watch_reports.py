@@ -20,7 +20,8 @@ def _db():
 
 
 def prompt_key(scope):
-    return _PREFIX + "prompt:" + _hash(scope)
+    # Group members share one pending question; retain the initiator in its record.
+    return _PREFIX + "prompt:" + _hash(scope[:3] if scope[1] == "group" else scope)
 
 
 def job_key(scope, reference, role_id):

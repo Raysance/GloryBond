@@ -158,24 +158,73 @@ class WatchReportTests(unittest.IsolatedAsyncioTestCase):
             sender.add_watch_report_msg(job, {'text': '该局详情', 'image_path': '/tmp/battle.png'})
         self.assertEqual(json.loads(self.db.get(job['key']))['state'], 'pending')
 
-    async def test_only_pending_actor_in_original_conversation_can_answer(self):
+    async def test_only_members_of_original_conversation_can_answer(self):
         self.offer()
         self.assertTrue(await rules.judge_watch_report_answer(self.event))
-        for event in (Event(user=10), Event(group=10), Event(group=None), Event('其他文本')):
+        self.assertTrue(await rules.judge_watch_report_answer(Event(user=10)))
+        for event in (Event(group=10), Event(group=None), Event(user=10, group=10), Event('其他文本')):
             self.assertFalse(await rules.judge_watch_report_answer(event))
-        with patch.object(sender, 'add_msg'):
-            await handler.answer_after_watch(Event(user=10))
+            with patch.object(sender, 'add_msg') as send:
+                await handler.answer_after_watch(event)
+            send.assert_not_called()
+        with patch.object(handler, 'confs', {'QQBot': {'bot_qid': 2}}):
+            self.assertFalse(await rules.judge_watch_report_answer(self.event))
         self.assertIsNotNone(store.pending(self.scope))
         self.db.delete(store.prompt_key(self.scope))
         self.assertFalse(await rules.judge_watch_report_answer(self.event))
+
+    async def test_another_group_member_can_accept_or_decline_once(self):
+        for answer in ('是', '否'):
+            with self.subTest(answer=answer):
+                self.db.flushdb()
+                self.offer()
+                record = store.pending(self.scope)
+                event = Event(answer, user=10)
+                other = handler.reply_scope(event)
+                with patch.object(sender, 'add_msg') as send:
+                    await handler.answer_after_watch(event)
+                    await handler.answer_after_watch(self.event)
+                send.assert_called_once()
+                self.assertIn('已开启' if answer == '是' else '不推送', send.call_args.args[0])
+                self.assertEqual(send.call_args.kwargs['event'], event)
+                self.assertIsNone(store.pending(self.scope))
+                self.assertIsNone(store.pending(other))
+                # A second answer that read the same record cannot reverse the first.
+                self.assertEqual(store.answer(self.scope, record, answer != '是', now=101), 0)
+                jobs = store.claim_due('1', now=100)
+                self.assertEqual(len(jobs), 1 if answer == '是' else 0)
+                if jobs:
+                    self.assertEqual(jobs[0]['scope'], self.scope)
+                    self.assertEqual(jobs[0]['reference'], REFERENCE)
+                    store.release(jobs[0])
+
+    async def test_private_confirmation_remains_limited_to_its_conversation(self):
+        event = Event(group=None)
+        scope = handler.reply_scope(event)
+        self.offer(scope=scope)
+        self.assertTrue(await rules.judge_watch_report_answer(event))
+        for other in (Event(user=10, group=None), self.event):
+            self.assertFalse(await rules.judge_watch_report_answer(other))
+            with patch.object(sender, 'add_msg') as send:
+                await handler.answer_after_watch(other)
+            send.assert_not_called()
+        with patch.object(sender, 'add_msg') as send:
+            await handler.answer_after_watch(event)
+        self.assertIn('已开启', send.call_args.args[0])
+        self.assertIsNone(store.pending(scope))
+        jobs = store.claim_due('1', now=100)
+        self.assertEqual([job['scope'] for job in jobs], [scope])
+        store.release(jobs[0])
 
     def test_stale_confirmation_cannot_accept_a_newer_question(self):
         self.offer()
         old = store.pending(self.scope)
         new = {'battle_id': 'new-watch-id', 'params': {**PARAMS, 'gameseq': '23456'}}
-        self.offer(reference=new)
+        other = handler.reply_scope(Event(user=10))
+        self.offer(scope=other, reference=new)
         self.assertEqual(store.answer(self.scope, old, True, now=101), 0)
         self.assertEqual(store.pending(self.scope)['reference'], new)
+        self.assertEqual(store.pending(other)['reference'], new)
 
     def test_new_watch_without_question_discards_previous_confirmation(self):
         self.offer(); self.accept()
@@ -247,8 +296,11 @@ class WatchReportTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_same_conversation_and_target_deduplicate_multiple_viewers(self):
         other = handler.reply_scope(Event(user=10))
-        self.offer(); self.offer(scope=other)
-        self.accept(); self.accept(scope=other)
+        self.assertTrue(self.offer())
+        self.assertFalse(self.offer(scope=other))
+        self.assertEqual(len(self.queue()), 1)
+        self.assertEqual(self.accept(scope=other), 1)
+        self.assertIsNone(store.pending(self.scope))
         jobs = store.claim_due('1', now=100)
         self.assertEqual(len(jobs), 1)
         store.release(jobs[0])

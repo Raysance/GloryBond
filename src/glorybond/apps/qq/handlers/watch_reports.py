@@ -1,4 +1,4 @@
-"""Ask the requesting viewer, then deliver that exact battle through the usual UI."""
+"""Ask the viewing conversation, then deliver that exact battle through the usual UI."""
 import asyncio
 from types import SimpleNamespace
 

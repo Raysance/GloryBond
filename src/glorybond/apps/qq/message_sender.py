@@ -667,8 +667,10 @@ def offer_watch_report(scope, target, reference, *, event):
     from glorybond.storage.watch_reports import offer
     from glorybond.time import current_timestamp
 
+    instruction = ("本群成员均可在2分钟内回复“是”或“否”，以首个有效回答为准。" if scope[1] == "group"
+                   else "请在2分钟内回复“是”或“否”。")
     content = MessageSegment.text(
-        f"观战的【{target['display_name']}】本局结束后，要推送该局战绩吗？\n请在2分钟内回复“是”或“否”。")
+        f"观战的【{target['display_name']}】本局结束后，要推送该局战绩吗？\n{instruction}")
     if scope[1] == "group":
         content = MessageSegment.at(scope[3]) + content
     payload = _prepare_automation_payload(_message_payload(content, event=event,
