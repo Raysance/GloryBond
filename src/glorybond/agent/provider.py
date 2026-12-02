@@ -176,11 +176,12 @@ class DeepSeekModel:
 
     async def _complete_once(self, messages, tools, on_delta, *, tool_choice):
         if self.protocol == 'openai_responses':
-            from glorybond.agent.openai_responses import complete_response
+            from glorybond.agent.openai_responses import complete_response, supports_cache_updates
             metadata = model_metadata(model=self.model, protocol=self.protocol, max_tokens=self.max_tokens,
                                       messages=messages, tools=tools)
             if self.include_runtime_metadata:
-                messages = metadata_messages(messages, metadata)
+                messages = metadata_messages(messages, metadata,
+                    include_facts=not supports_cache_updates(self.model))
             return await complete_response(self, messages, tools, on_delta, tool_choice=tool_choice, metadata=metadata)
         selected_model = self.vision_model if has_image_inputs(messages) else self.model
         payload = {

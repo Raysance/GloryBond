@@ -53,6 +53,15 @@ class RunMetadata:
     totals: dict = field(default_factory=dict)
     counter_calls: dict = field(default_factory=dict)
     last_response: dict | None = None
+    request_states: dict = field(default_factory=dict, repr=False)
+
+
+def model_request_state(provider):
+    """Keep wire continuation state inside this run and generation phase only."""
+    state = _current.get()
+    if state is None:
+        return None
+    return state.request_states.setdefault((state.phase, provider), {})
 
 
 def observe_model_event(event):
@@ -115,7 +124,11 @@ def model_metadata(*, model, protocol, max_tokens, messages, tools):
     }
 
 
-def metadata_messages(messages, metadata):
+def metadata_facts(metadata):
+    return json.dumps({"runtime_metadata": metadata}, ensure_ascii=False, separators=(",", ":"))
+
+
+def metadata_messages(messages, metadata, *, include_facts=True):
     instruction = (
         "本次模型运行元信息由应用提供，供理解模型与执行状态，日常回答无需复述或附统计尾注。"
         "用户询问时使用已知字段；model为当前请求选用的标识，last_response.model为上次响应报告的标识，"
@@ -124,18 +137,18 @@ def metadata_messages(messages, metadata):
         "usage_counter_calls给出各项用量的已报告调用数，累计值按各项实际覆盖范围理解。"
         "缓存与推理token属于明细，不重复计入total_tokens；不推测未报告的用量、费用或上下文窗口。"
     )
-    facts = json.dumps({"runtime_metadata": metadata}, ensure_ascii=False, separators=(",", ":"))
+    facts = metadata_facts(metadata)
     # DeepSeek accepts a trailing system message. Keep changing counters out of
     # the stable prompt/history/tool prefix; never persist this request overlay.
-    # Other protocols retain their existing system-message placement contract.
+    # Responses 6.2 can supply these facts as per-request instructions instead.
     trailing = metadata["protocol"] == "deepseek"
-    if not trailing:
+    if not trailing and include_facts:
         instruction += "\n" + facts
     result = list(messages)
     if result and result[0].get("role") == "system" and isinstance(result[0].get("content"), str):
         result[0] = {**result[0], "content": result[0]["content"] + "\n\n" + instruction}
     else:
         result.insert(0, {"role": "system", "content": instruction})
-    if trailing:
+    if trailing and include_facts:
         result.append({"role": "system", "content": facts})
     return result

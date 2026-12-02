@@ -223,7 +223,13 @@ node --test tests/test_agent_usage.js tests/test_agent_image_ui.js
 
 KPL网络、体积和返回预算为根 `AgentKPL`，默认15秒、2MiB、列表最多100条、嵌套列表最多50条、数据正文16000字符。协议目录在 `resources/agent/kpl/catalog.json`；HTTP客户端与工具schema在外部适配层，内核没有KPL依赖。启动时将当前目录与客户端代码提供给业务SSH worker，服务器配置优先覆盖本地公开默认值；首次部署前可在本地直接调试新工具。选手分均榜使用网站实际分页，其他已验证列表由适配器过滤后分页，不给不支持分页的接口强塞page/pageSize。时间带时区时按上海日期过滤，无时区时间仅使用源日期。重启适配器加载修改，自动测试可运行 `local_debugger/.venv/bin/python -m unittest tests.test_agent_kpl`。
 
-DeepSeek 请求的稳定运行说明放在首条 system，动态运行统计放在末尾独立 system；该覆盖层不进入对话存储，完整 reasoning_content 和工具消息保持不变。QQ 参考目录与角色背景先于本轮时间，改善跨请求公共前缀。其他协议保留原有首条 system 注入方式。缓存是否命中以供应商返回的 usage 为准，参见 [DeepSeek 缓存规则](https://api-docs.deepseek.com/guides/kv_cache/)。
+## 共享模型与缓存
+
+DeepSeek 请求的稳定运行说明放在首条 system，动态运行统计放在末尾独立 system；该覆盖层不进入对话存储，完整 reasoning_content 和工具消息保持不变。QQ 参考目录与角色背景先于本轮时间，改善跨请求公共前缀。
+
+OpenAI 6.2 Sol/Astra 将每轮变化的运行统计放入请求级 `instructions`，稳定说明仍留在 `input`。同次运行的工具发现通过 `additional_tools` 在上下文末尾追加定义，续轮按原位置重放，保持顶层工具定义和顺序。状态按运行、生成阶段、供应商端点、模型和账号隔离，仅完整成功响应更新；当前工具被撤销、既有定义、请求设置或输入前缀变化时，按当前授权重新构造。该状态只用于进程内协议适配，不进入模型可读运行信息或本人直接历史，运行结束即清理。主模型、回复整理与角色生成分别处理，保留 `store=false` 和原有加密推理、工具调用关联与取消流程。其他模型协议沿用原有方式。
+
+首轮仍需写缓存；未达到最低长度、超过缓存有效期、上下文或工具授权变化时仍可能不命中。是否命中以原生 `usage.input_tokens_details.cached_tokens` 为准，写入量由 `cache_write_tokens` 单独记录；同阶段续轮携带前次响应 ID 请求缓存诊断，`prompt_cache_diagnostics` 随私有运行记录保存，不读取或保存供应商会话。2026-12-03 使用合成输入及不执行外部动作的工具完成真实 API 对照：旧代码两轮均零命中，修复后两次续轮分别命中 2,512/2,957 和 2,563/3,009 输入 token，诊断均为 `cache_hit`。该结果验证缓存复用，不代表整次聊天按相同比例提速。回归入口为 `tests.test_openai_cache` 和 `tests.test_model_metadata`。规则见 [OpenAI 缓存](https://developers.openai.com/api/docs/guides/prompt-caching)、[追加工具定义](https://developers.openai.com/api/docs/guides/keep-prefix-unchanged)、[缓存诊断](https://developers.openai.com/api/docs/guides/prompt-caching/diagnostics)与 [DeepSeek 缓存](https://api-docs.deepseek.com/guides/kv_cache/)。
 
 ## 聊天上下文组装
 

@@ -1,8 +1,56 @@
 """Responses wire adapter for the existing chat/tool loop, without server state."""
 import copy
+import hashlib
 import json
 
 import httpx
+
+from glorybond.agent.model_metadata import metadata_facts, model_request_state
+
+
+def supports_cache_updates(model):
+    # These models render top-level instructions after the cacheable input.
+    return model in {'gpt-6.2-sol', 'gpt-6.2-astra'} or model.startswith(
+        ('gpt-6.2-sol-', 'gpt-6.2-astra-'))
+
+
+def prepare_cached_request(payload, state):
+    """Append newly disclosed tools without changing an earlier request prefix.
+
+    State contains only successfully completed requests in this run/phase. If
+    context, settings, or existing tool authorization changes, rebuild from the
+    current request; a cache optimization must never retain a revoked tool.
+    """
+    raw_input = copy.deepcopy(payload['input'])
+    current_tools = copy.deepcopy(payload.get('tools', []))
+    settings = {key: copy.deepcopy(value) for key, value in payload.items()
+                if key not in {'input', 'tools', 'instructions', 'tool_choice', 'prompt_cache_options'}}
+    current = {tool['name']: tool for tool in current_tools}
+    previous = {tool['name']: tool for tool in state.get('current_tools', [])}
+    reuse = (bool(state) and settings == state['settings']
+             and raw_input[:len(state['raw_input'])] == state['raw_input']
+             and all(current.get(name) == tool for name, tool in previous.items()))
+    base_tools = copy.deepcopy(state['base_tools']) if reuse else current_tools
+    updates = copy.deepcopy(state['updates']) if reuse else []
+    if reuse:
+        added = [tool for tool in current_tools if tool['name'] not in previous]
+        if added:
+            updates.append((len(raw_input), {'type': 'additional_tools', 'role': 'developer', 'tools': added}))
+        projected, cursor = [], 0
+        for offset, item in updates:
+            projected.extend(raw_input[cursor:offset])
+            projected.append(item)
+            cursor = offset
+        projected.extend(raw_input[cursor:])
+        payload['input'] = projected
+        if base_tools:
+            payload['tools'] = copy.deepcopy(base_tools)
+        else:
+            payload.pop('tools', None)
+    if state.get('response_id'):
+        payload['prompt_cache_options'] = {'comparison_response_id': state['response_id']}
+    return {'raw_input': raw_input, 'current_tools': current_tools, 'base_tools': base_tools,
+            'updates': updates, 'settings': settings}
 
 
 def response_inputs(messages):
@@ -90,6 +138,15 @@ async def complete_response(model, messages, tools, on_delta, *, tool_choice, me
         max_tokens=model.max_tokens, reasoning_effort=model.reasoning_effort,
         response_format=model.response_format)
     payload['stream'] = True
+    state, next_state = None, None
+    if supports_cache_updates(model.model):
+        if model.include_runtime_metadata:
+            payload['instructions'] = metadata_facts(metadata)
+        # Provider/account changes must not share continuation or diagnostics.
+        state = model_request_state((model.base_url, model.model,
+                                     hashlib.sha256(model.api_key.encode()).hexdigest()))
+        if state is not None:
+            next_state = prepare_cached_request(payload, state)
     frames, completed = [], None
     async with asyncio.timeout(model.first_token_timeout_seconds) as first, httpx.AsyncClient(
         trust_env=False, proxy=model.proxy_url, timeout=httpx.Timeout(120, connect=15)
@@ -125,5 +182,9 @@ async def complete_response(model, messages, tools, on_delta, *, tool_choice, me
         raise ModelUnavailable('Responses 工具调用未完整返回，不执行部分调用')
     if not (result['message']['content'] or result['message'].get('tool_calls')):
         raise ModelUnavailable('Responses 未返回正文或工具调用')
+    if state is not None and completed.get('status') == 'completed':
+        state.clear()
+        state.update(next_state, response_id=completed.get('id'))
     return {**result, 'runtime_metadata': metadata, 'provider_host': httpx.URL(model.base_url).host,
+            'prompt_cache_diagnostics': completed.get('prompt_cache_diagnostics'),
             'request_payload': payload, 'response_payload': {'stream': True, 'frames': frames}}
