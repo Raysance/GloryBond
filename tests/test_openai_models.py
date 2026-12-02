@@ -78,7 +78,7 @@ class ProfileTests(unittest.TestCase):
 
 class ResponsesTests(unittest.IsolatedAsyncioTestCase):
     def model(self, **kwargs):
-        return DeepSeekModel(api_key='openai-test', base_url='https://api.openai.com/v1', model='gpt-6.1-sol',
+        return DeepSeekModel(api_key='openai-test', base_url='https://api.openai.com/v1', model='gpt-6.2-sol',
                              protocol='openai_responses', reasoning_effort='medium', **kwargs)
 
     async def test_two_calls_replay_reasoning_phase_and_order_with_matching_outputs(self):
@@ -92,7 +92,7 @@ class ResponsesTests(unittest.IsolatedAsyncioTestCase):
             requests.append(json.loads(request.content))
             output = items if len(requests) == 1 else [{'type': 'message', 'role': 'assistant',
                 'content': [{'type': 'output_text', 'text': 'Both results.'}], 'phase': 'final_answer'}]
-            final = {'type': 'response.completed', 'response': {'status': 'completed', 'model': 'gpt-6.1-sol',
+            final = {'type': 'response.completed', 'response': {'status': 'completed', 'model': 'gpt-6.2-sol',
                 'output': output, 'usage': {'input_tokens': 12, 'output_tokens': 3, 'total_tokens': 15}}}
             return httpx.Response(200, text='data: '+json.dumps(final)+'\n\n')
         client = httpx.AsyncClient
@@ -109,6 +109,7 @@ class ResponsesTests(unittest.IsolatedAsyncioTestCase):
                                             for name in ('a', 'b')]]
             final = await self.model().complete(messages, tools, delta)
         self.assertEqual(final['message']['content'], 'Both results.')
+        self.assertEqual(requests[0]['model'], 'gpt-6.2-sol')
         self.assertEqual(requests[0]['reasoning'], {'effort': 'medium'})
         self.assertFalse(requests[0]['store'])
         self.assertTrue(requests[0]['parallel_tool_calls'])
@@ -140,7 +141,7 @@ class ResponsesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload['messages'][0]['reasoning_content'], 'old text')
 
     def test_image_file_json_and_named_tool_projection(self):
-        payload = response_payload(model='gpt-6.1-sol', messages=[{'role': 'user', 'content': [
+        payload = response_payload(model='gpt-6.2-sol', messages=[{'role': 'user', 'content': [
             {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,test', 'detail': 'original'}},
             {'type': 'file', 'file_id': 'file-test'}]}],
             tools=[{'type': 'function', 'function': {'name': 'test', 'parameters': {'type': 'object'}}}],
@@ -151,9 +152,9 @@ class ResponsesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload['text'], {'format': {'type': 'json_object'}})
 
     async def test_openai_uploads_and_old_provider_files_stay_isolated(self):
-        remote = {'public': {'base_url': 'https://api.openai.com/v1', 'model': 'gpt-6.1-sol',
+        remote = {'public': {'base_url': 'https://api.openai.com/v1', 'model': 'gpt-6.2-sol',
             'model_services': {'documents': {'base_url': 'https://api.openai.com/v1',
-                'model': 'gpt-6.1-sol', 'protocol': 'openai_responses'}}},
+                'model': 'gpt-6.2-sol', 'protocol': 'openai_responses'}}},
             'private': {'documents_api_key': 'files-test'}}
         client = httpx.AsyncClient
         requests = []
