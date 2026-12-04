@@ -48,6 +48,12 @@ SDK持续解码同一目标的直播，仅保存最新JPEG。重复截图等待�
 
 观战结束推送仅在用户回答“是”后启用，宿主用已有 `battleInfo.battleDetailUrl` 的明确战绩参数定位目标，按分钟经共享客户端请求战绩列表；按 `gameSeq`、`gameSvrId`、`pvpType`、`relaySvrId` 精确匹配已结束记录。观战中的中转编号可用无符号32位数表示，战绩列表可用对应的有符号32位数表示；宿主只在该范围内归一比较，缺失、越界和真正不同的编号不能匹配，详情请求保留结束记录中的原始表示。当前玩家已开始下一局不否定旧局的结束记录。匹配后复用个人战绩查询的归档读取、单局生成和发送流程，自动推送将开头的“最后一局”改为“观战对局战绩”。没有额外观战申请，也不新增SDK端点。缺少参数时不按时间或最新记录猜测。
 
+## 玩家状态与上次离线时间
+
+QQ AI 的玩家状态查询通过 `hok_business` 中的 `player_status_process(realname)` 调用，业务实现位于 `features/game/online_status.py`，仍经 `facade.wzry_get_official(reqtype="profile")` 和共享 SDK 客户端读取一次个人资料。按配置的 `roleId` 在 `roleList` 中匹配角色，`gameOnline` 的 `0/1/2` 分别表示离线、在线和游戏中，其余值保持未知。`offlineTime` 仅接受有效的正整数 Unix 秒，输出原时间戳及北京时间；缺失或无效时返回未知。
+
+这是上次游戏离线时间，不是上次登录时间；当前在线或游戏中时也可能保留旧离线记录，不能据此计算持续离线或多久未上线。宿主不返回完整资料或内部账号 ID，不联查战绩、不补造时间，也不启动后台采集。本地 Web 仍未接入 QQ 业务函数目录。离线验证见 `tests/test_player_status.py` 与 `tests/test_hok_function_calls.py`。
+
 ## 对局走势与回顾接口
 
 SDK 新增 `get_battle_winning_trend`、`get_battle_replay` 和 `get_battle_analysis`，分别返回本局胜率、经济/经验复盘资料，以及包含可用玩家位置、事件、双方经济的完整回顾。三者独立请求，返回完整业务数据，共用既有会话和限速，不自动联查或补齐采样。

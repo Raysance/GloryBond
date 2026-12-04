@@ -3,12 +3,52 @@
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from glorybond.config.settings import confs, player_client_config, roleidlist, steam_userlist, userlist
+from glorybond.time import current_epoch_seconds, epoch_to_text
 
 
 def _zfunc_call(name, *args, **kwargs):
     from glorybond.features import facade as zfunc
 
     return getattr(zfunc, name)(*args, **kwargs)
+
+
+def player_status_process(realname):
+    """Read one configured Camp role's current state and last offline record."""
+    if realname not in userlist or realname not in roleidlist:
+        raise ValueError("玩家未登记营地账号或角色")
+    userid, roleid = userlist[realname], roleidlist[realname]
+    if not userid or not roleid:
+        raise ValueError("玩家未登记营地账号或角色")
+    profile = _zfunc_call("wzry_get_official", reqtype="profile", userid=userid, roleid=roleid)
+    if not isinstance(profile, dict):
+        raise ValueError("营地个人资料格式异常")
+    roles = profile.get("roleList")
+    role = next((item for item in roles
+                 if isinstance(item, dict) and str(item.get("roleId")) == str(roleid)), None) \
+        if isinstance(roles, list) else None
+    state_value = role.get("gameOnline") if role is not None else None
+    state = {0: "offline", 1: "online", 2: "playing"}.get(state_value, "unknown") \
+        if type(state_value) is int else "unknown"
+    offline_time = role.get("offlineTime") if role is not None else None
+    offline_at = None
+    if type(offline_time) is int and offline_time > 0:
+        try:
+            offline_at = epoch_to_text(offline_time, "%Y-%m-%dT%H:%M:%S+08:00", "Asia/Shanghai")
+        except (ValueError, OverflowError, OSError):
+            pass
+    state_text = {"offline": "离线", "online": "在线", "playing": "游戏中", "unknown": "未知"}[state]
+    lines = [f"当前游戏状态：{state_text}",
+             "上次游戏离线时间：" + (offline_at if offline_at else "未知/不可用")]
+    if role is None:
+        lines.append("营地资料未返回目标角色。")
+    lines.append("时间为北京时间，来源为本次营地个人资料查询。此接口不提供上次登录时间；"
+                 "上次离线记录不代表当前离线，不能据此断言多久没上线，也不能用最近对局时间补齐。")
+    return {"text": "\n".join(lines), "data": {
+        "player_key": realname, "source": "camp_profile", "role_found": role is not None,
+        "checked_at": epoch_to_text(current_epoch_seconds(), "%Y-%m-%dT%H:%M:%S+08:00", "Asia/Shanghai"),
+        "game_state": state, "last_offline_at": offline_at,
+        "last_offline_timestamp": offline_time if offline_at is not None else None,
+    }}
 
 
 def _battle_group_key(state, identity):

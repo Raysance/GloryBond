@@ -356,12 +356,14 @@ QQ 前台聊天及定时 `agent` 任务共用 `hok_business` 类别。模型先�
 三个通用工具，不为每个业务函数注入独立定义，也不在创建任务时保存完整定义。
 后台执行仍由同一 ReAct 模型选择工具；这不是绕过模型的确定性函数调度任务。
 
-`src/glorybond/apps/qq/agent/business_functions.py` 显式登记15个现有函数，覆盖在线状态、单日战报、
+`src/glorybond/apps/qq/agent/business_functions.py` 显式登记16个现有函数，覆盖在线状态、玩家上次离线时间、单日战报、
 巅峰排名、英雄战力/常用英雄/统计/梯度、本人今日英雄、评分趋势、观战截图、
 游戏时长及代表局。只返回正式结果，旧接口的调试载荷、玩家内部参数和本地图片路径
 不进入 observation。图片经 zfile 校验、快照为标准 PNG，沿用原运行记录和统一消息
 出口。本人今日英雄绑定真实调用者，不允许指定他人或绕过每日限制。当前本地 Web
 没有注入该业务目录，不会为此在 worker 中初始化 NoneBot 或使用业务写数据库账号。
+
+`player_status_process(realname)` 使用权威参考目录中的登记玩家键，经现有营地入口调用一次 SDK `get_player_profile`，按配置的 `roleId` 匹配目标角色。只投影当前游戏状态、上次离线时间、查询时间及来源；状态和时间独立保留，时间按北京时间返回。缺失角色、状态或有效时间分别标明未知；`offlineTime` 不代表上次登录时间或持续离线时长，不能用最近对局时间补齐。函数沿用 `game.read` 授权、定义披露和同轮去重，不启用官方客户端或增加轮询。
 
 底蕴改用共享的独立 `analyze_power_database`（`power_data`），直接查询整局 JSON 和全部参赛玩家，不再登记 `recent_power_process` / `power_rank_process`；QQ 固定底蕴命令保留。本地 Web 同样可使用新查询工具。
 

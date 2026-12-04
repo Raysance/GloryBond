@@ -1424,6 +1424,10 @@ def online_process():
     return _online_status_business.online_process()
 
 
+def player_status_process(realname):
+    return _online_status_business.player_status_process(realname)
+
+
 def camp_online_process():
     """Retain the previous Camp-based online query for explicit legacy callers."""
     return _online_status_business.online_process(use_client=False)

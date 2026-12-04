@@ -261,7 +261,7 @@ class BindingsTests(unittest.IsolatedAsyncioTestCase):
         functions = Functions()
         functions["extract_name"] = lambda name: "player" if name == "有效别名" else None
         catalog = build_hok_function_catalog(functions, player_keys=("player",), player_aliases={"player": ["有效别名"]})
-        self.assertEqual(len(catalog.functions), 15)
+        self.assertEqual(len(catalog.functions), 16)
         self.assertNotIn("recent_power_process", catalog.functions)
         self.assertNotIn("power_rank_process", catalog.functions)
         ctx = context()
@@ -280,3 +280,21 @@ class BindingsTests(unittest.IsolatedAsyncioTestCase):
         functions["single_process"].assert_called_once_with(rcv_msg="有效别名战报$")
         await catalog.call("single_process", {"player": "player", "days_ago": 1}, ctx)
         functions["single_process"].assert_called_with(rcv_msg="有效别名战报$1")
+        for term in ("上次离线", "上次下线", "上次登录", "多久没上线"):
+            matches = catalog.search(SearchFunctionsArgs(query=term), ctx)["functions"]
+            self.assertIn("player_status_process", [item["name"] for item in matches])
+        catalog.describe("player_status_process", ctx)
+        status = functions["player_status_process"]
+        for arguments in ({"realname": "invented"}, {"realname": "player", "roleid": 999}):
+            self.assertEqual((await catalog.call("player_status_process", arguments, ctx)).code, "INVALID_ARGUMENTS")
+        self.assertEqual((await catalog.call("player_status_process", {"realname": "player"}, context(scopes=()))).code,
+                         "FUNCTION_UNAVAILABLE")
+        status.assert_not_called()
+        status.return_value = {"text": "当前在线；上次离线记录不代表当前离线", "data": {
+            "player_key": "player", "game_state": "online", "last_offline_at": "2026-12-04T08:00:00+08:00"}}
+        result = await catalog.call("player_status_process", {"realname": "player"}, ctx)
+        self.assertTrue(result.ok)
+        self.assertEqual(result.data["data"], status.return_value["data"])
+        self.assertEqual(result.data["text"], status.return_value["text"])
+        await catalog.call("player_status_process", {"realname": "player"}, ctx)
+        status.assert_called_once_with(realname="player")

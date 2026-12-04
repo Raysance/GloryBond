@@ -69,6 +69,9 @@ def build_hok_function_catalog(functions, *, player_keys, player_aliases=None, p
     add("online_process", "查询配置玩家的王者与Steam在线状态；部分数据源失败会明确提示", "players",
         project=lambda value: FunctionOutput(text=(value[0] + ("\n部分数据源查询失败" if value[1] else ""))
             if isinstance(value, tuple) else str(value)))
+    add("player_status_process", "查询指定登记玩家的王者当前在线/游戏状态和上次离线时间（上次下线，营地资料）；"
+        "不提供上次登录时间，不能据此断言多久没上线；缺失字段保持未知", "players",
+        {"realname": player_field}, project=lambda value: FunctionOutput(text=value["text"], data=value["data"]))
     add("peak_rank_process", "查询本地历史巅峰排名，返回各玩家最近记录", "rankings")
     add("single_process", "查询指定玩家当天或前若干天的单日战报，不生成额外AI点评", "players",
         {"player": player_field, "days_ago": (int, Field(default=0, ge=0, le=366, strict=True))},

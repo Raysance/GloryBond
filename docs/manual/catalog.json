@@ -1142,19 +1142,18 @@
       "id": "games_3",
       "title": "在线状态",
       "parent": "games",
-      "summary": "#在线同步当前连接登录推送的好友名单及增删/上下线通知，不重复请求完整列表；好友状态通过客户端公开接口读取，连接与刷新节奏由客户端管理；时长使用模块返回的服务器校准时钟，已有状态和零值按返回结果展示，未提供字段保持未知；一分钟内复用完整快照，并发刷新合并；仅展示主名单绑定的可见在线好友，优先按完整战局标识分组；缺少标识时，模式、原始秒数及人数/容量全部已知且完全相同也归组，有效标识不同或字段不完整时不按此规则合并。支持组排人数、模式与地图。失败后一分钟内不再次刷新，不把部分或过期名单当作当前在线。切换账号失效；Steam仍每次查询，文案保持原样。",
+      "summary": "#在线通过营地查询登记玩家的游戏状态，Steam仍正常查询，官方客户端保持停用。QQ AI 可按需查询指定登记玩家的当前状态及上次离线时间，只读取一次营地个人资料并按roleId匹配角色；时间按北京时间展示，缺失保持未知。上次离线不是上次登录，也不代表当前离线或多久没上线，不以最近对局时间补齐。本地聊天网页暂未接入该业务函数。",
       "keywords": [
         "在线状态",
-        "官方客户端",
-        "好友游戏状态",
-        "组排",
-        "组队地图",
-        "队伍人数",
-        "QueryTimeout",
-        "好友查询超时",
-        "在线缓存",
-        "一分钟缓存"
+        "营地",
+        "游戏状态",
+        "上次离线",
+        "上次下线",
+        "上次登录",
+        "多久没上线",
+        "player_status_process"
       ],
+      "tools": ["search_hok_functions", "describe_hok_function", "call_hok_function"],
       "document": {
         "path": "docs/manual/chapters/games.md",
         "heading": "在线状态"
@@ -1162,19 +1161,15 @@
       "code": [
         {
           "path": "src/glorybond/features/game/online_status.py",
-          "symbol": "_client_online_report"
+          "symbol": "online_process"
         },
         {
-          "path": "src/glorybond/features/facade.py",
-          "symbol": "player_client_online_snapshot"
+          "path": "src/glorybond/features/game/online_status.py",
+          "symbol": "player_status_process"
         },
         {
-          "path": "src/glorybond/features/facade.py",
-          "symbol": "player_client_request_error"
-        },
-        {
-          "path": "src/glorybond/integrations/player_client.py",
-          "symbol": "PlayerClientAdapter.query"
+          "path": "src/glorybond/apps/qq/agent/business_functions.py",
+          "symbol": "build_hok_function_catalog"
         }
       ]
     },

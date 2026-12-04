@@ -41,6 +41,8 @@ Run publication checks against the actual index with `python tools/publication/v
 
 Functional manuals are complete in `docs/manual/`; Web guides are in `docs/web/`. Validate the manual using `python tools/maintenance/validate_agent_manual.py`. Source history/provenance is described in [RELEASE.md](RELEASE.md), and configuration ownership in [publication rules](../deployment/PUBLICATION.md).
 
+For the QQ AI Camp player status function, run `local_debugger/.venv/bin/python -m unittest tests.test_player_status tests.test_hok_function_calls tests.test_qq_agent_facade tests.test_online_status tests.test_camp_sdk_boundary`. Fixtures cover exact role selection, independent online/offline fields, invalid timestamps, authorization and single-request behavior without contacting Camp or QQ.
+
 ## Camp SDK integration
 
 Camp protocol code is owned by the private `hok-camp-client` package. Bot/Web call its named public methods through `src/glorybond/integrations/camp.py`; the application supplies only the private SDK session-file path and retains authorization, artifact storage, business transformations and presentation. No public application source contains a copy of the Camp crypto or request builders. See [Camp SDK contracts](camp-sdk.md).
