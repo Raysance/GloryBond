@@ -1397,6 +1397,7 @@
 {% include "CommonPages/ios_glass_theme.css" %}
     </style>
     <script>{% include 'CommonPages/battle_helpers.js' %}
+        {% include 'CommonPages/glass_motion.js' %}
         {% include 'CommonPages/battle_list_pager.js' %}</script>
     <script>
         (function() {
@@ -1412,8 +1413,7 @@
     </script>
 </head>
 <body class="ios-glass-page glass-top-fixed">
-    <div class="container">
-        <div id="periodTopBar" class="glass-top-bar">
+    <div id="periodTopBar" class="glass-top-bar">
         <!-- 玩家头部与原 SingleBattleList 完全一致 -->
         <div id="periodMetaCard" class="player-profile glass-meta-card">
             <button class="glass-meta-header" type="button" onclick="togglePeriodMeta()" aria-expanded="true" aria-controls="periodMetaBody">
@@ -1503,7 +1503,8 @@
             </div>
         </div>
         <div id="mapFilterBar" class="map-filter-bar"></div>
-        </div>
+    </div>
+    <div class="container">
         <div id="loadingMessage" class="loading-message">
             <h3>正在加载数据...</h3>
         </div>
@@ -1662,26 +1663,10 @@
             card.style.removeProperty('pointer-events');
         }
 
-        let glassTopResizeObserver = null;
-
-        function updateGlassTopSpace() {
-            const topBar = document.getElementById('periodTopBar');
-            if (!topBar) return;
-            const rect = topBar.getBoundingClientRect();
-            const extraGap = window.innerWidth <= 768 ? 14 : 18;
-            document.documentElement.style.setProperty('--glass-top-space', `${Math.ceil(rect.top + rect.height + extraGap)}px`);
-        }
+        const updateGlassTopSpace = createGlassTopSpacing('#periodTopBar', '--glass-top-space');
 
         function initGlassTopBar() {
-            const topBar = document.getElementById('periodTopBar');
-            if (!topBar) return;
-            if (glassTopResizeObserver) glassTopResizeObserver.disconnect();
-            if ('ResizeObserver' in window) {
-                glassTopResizeObserver = new ResizeObserver(updateGlassTopSpace);
-                glassTopResizeObserver.observe(topBar);
-            }
-            window.addEventListener('resize', updateGlassTopSpace);
-            requestAnimationFrame(updateGlassTopSpace);
+            updateGlassTopSpace.observe();
         }
 
         function togglePeriodMeta() {
@@ -1690,7 +1675,7 @@
             const collapsed = card.classList.toggle('collapsed');
             const button = card.querySelector('.glass-meta-header');
             if (button) button.setAttribute('aria-expanded', String(!collapsed));
-            requestAnimationFrame(updateGlassTopSpace);
+            updateGlassTopSpace();
         }
 
         document.addEventListener('DOMContentLoaded', function() {
@@ -1976,7 +1961,7 @@
                 if (data.btlist && data.btlist.invisible) {
                     showHiddenRoleProfile(data.profile, 'periodMetaCard', 'periodMetaSummary');
                     document.getElementById('heroStatsToggle').style.display = 'none';
-                    requestAnimationFrame(updateGlassTopSpace);
+                    updateGlassTopSpace();
                     showHiddenMessage(data.btlist.invisDes || '战绩已隐藏');
                     return;
                 }
@@ -2030,7 +2015,7 @@
                     if (dateFilterToggle) dateFilterToggle.classList.remove('expanded');
                     if (dateFilterBar) dateFilterBar.classList.remove('expanded');
                 }
-                requestAnimationFrame(updateGlassTopSpace);
+                updateGlassTopSpace();
             });
         }
 
@@ -2096,7 +2081,7 @@
                         statsContainer.innerHTML = '';
                     }
                 }
-                requestAnimationFrame(updateGlassTopSpace);
+                updateGlassTopSpace();
             } catch (error) {
                 console.error('更新玩家资料失败:', error);
             }
@@ -2109,7 +2094,7 @@
             if (!stats || !stats.length) {
                 section.style.display = 'none';
                 tbody.innerHTML = '';
-                requestAnimationFrame(updateGlassTopSpace);
+                updateGlassTopSpace();
                 return;
             }
             const toggle = document.getElementById('heroStatsToggle');
@@ -2133,7 +2118,7 @@
                     <td>${s.avgAssists}</td>
                 </tr>
             `).join('');
-            requestAnimationFrame(updateGlassTopSpace);
+            updateGlassTopSpace();
         }
 
         function renderMapFilterBar(battles) {
@@ -2152,7 +2137,7 @@
 
             if (!battles || battles.length === 0) {
                 filterControlArea.style.display = 'none';
-                requestAnimationFrame(updateGlassTopSpace);
+                updateGlassTopSpace();
                 return;
             }
 
@@ -2312,7 +2297,7 @@
                     dateFilterToggle.classList.remove('expanded');
                     dateFilterBar.classList.remove('expanded');
                 }
-                requestAnimationFrame(updateGlassTopSpace);
+                updateGlassTopSpace();
             };
 
             if (dateFilterToggle && dateFilterBar) {
@@ -2329,12 +2314,12 @@
                     } else {
                         dateFilterBar.classList.remove('expanded');
                     }
-                    requestAnimationFrame(updateGlassTopSpace);
+                    updateGlassTopSpace();
                 };
             }
 
             filterControlArea.style.display = 'block';
-            requestAnimationFrame(updateGlassTopSpace);
+            updateGlassTopSpace();
         }
 
         function applyFilters() {

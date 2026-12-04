@@ -39,6 +39,7 @@ GloryBond 将 QQ Bot、Web 和共享 AI 能力统一维护在 `Raysance/GloryBon
 - QQ 终止性异常统一由 `apps/qq/errors.py` 组装可读原因、报告编号与原始 Python traceback（异常链、完整堆栈和异常消息）。群命令回实际群、群后台任务回既定群，原私聊仍留私聊，管理员同时收到通知；原生合并转发全部使用文字段，不解释 CQ。未捕获的本项目 matcher/定时任务有兜底，订阅及部分成功结果通过回调报告失败部分；已恢复的内部重试不另报。诊断不触发自动化、不报告自身发送失败；重复后台故障限频5分钟，状态有界且线程安全。发送结果未知不重发原动作，AI 撤回取消及既有详细失败转发保持原流程。通用错误详情直接使用 `traceback.format_exception`，不再脱敏或截断；原异常中的路径与消息按原文交付。
 - B站与 X 的 interval 订阅任务通过 `apps/qq/interval_jobs.py` 延迟故障通知：每个平台、推送群的检查与 QQ 投递分别累计连续失败，达到30次后沿统一出口报告一次，成功清零，同一故障连续期间不重复通知。同轮多个检查错误只计一次，未实际检查的跳过轮次不清零；检查成功不代表投递成功。`storage/notification_state.py` 用 Redis 原子计数保存跨重启状态，状态访问失败仅记日志。调度上下文为入队消息绑定可信任务来源，完整消息获得有效 QQ 回执后才清零投递计数；结果未知不重发。主动查询和其他任务保留原有报错方式，调度兜底不能绕过连续失败阈值。
 - Web 通过 `python -m glorybond.apps.web` 启动，本地聊天控制台通过 `python -m glorybond.apps.console` 启动。业务和共享模块不得通过导入应用入口启动服务。
+- Web 战绩页沿用现有玻璃材质与布局；`templates/CommonPages/glass_motion.js` 合并顶部尺寸更新，内容位移用短时 transform 动画，不逐帧修改整页 padding。固定工具栏位于动画容器外，结束与页面离开时释放动画。列表接近底部时空闲追加、筛选取消旧任务，离屏卡片记住实际高度；隐藏跳转遮罩暂停动画。实现与验证见 [Web 性能维护](docs/web/performance.md)。
 - 跨模块编排、外部协议、文件/数据库访问与图片绘制分别复用 `features/facade.py`、`integrations/api.py`、`storage/files.py` / `storage/database.py` 与 `rendering/`；时间和通用日志复用 `time.py`、`common.py`。本次目录迁移不同时改变业务规则。
 - `agent_runtime`、`hok_research`、`hok_camp_client` 保留 SDK 公开包名，由 `src/` 下的精确链接指向私有 submodule。公开边界检查只接受这三个指定链接，不允许复制 SDK 实现。
 - 功能手册的源码索引随模块移动同步维护，使用 `tools/maintenance/validate_agent_manual.py` 验证。开发工具与测试不进入线上应用包。

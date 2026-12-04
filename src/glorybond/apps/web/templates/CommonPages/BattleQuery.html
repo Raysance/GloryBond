@@ -1381,6 +1381,7 @@
 {% include "CommonPages/ios_glass_theme.css" %}
     </style>
     <script>{% include 'CommonPages/battle_helpers.js' %}
+        {% include 'CommonPages/glass_motion.js' %}
         {% include 'CommonPages/battle_list_pager.js' %}</script>
     <script>
         (function() {
@@ -1396,8 +1397,7 @@
     </script>
 </head>
 <body class="ios-glass-page glass-top-fixed">
-    <div class="container">
-        <div id="queryTopBar" class="glass-top-bar">
+    <div id="queryTopBar" class="glass-top-bar">
         <!-- 新增: 顶部筛选条件展示 (query_target) -->
         {% if query_target %}
         <div id="queryTargetSection" class="query-target-section glass-meta-card">
@@ -1483,7 +1483,8 @@
             </div>
         </div>
         <div id="mapFilterBar" class="map-filter-bar"></div>
-        </div>
+    </div>
+    <div class="container">
         <div id="loadingMessage" class="loading-message">
             <h3>正在加载数据...</h3>
         </div>
@@ -1961,26 +1962,10 @@
         }
 
 
-        let glassTopResizeObserver = null;
-
-        function updateGlassTopSpace() {
-            const topBar = document.getElementById('queryTopBar');
-            if (!topBar) return;
-            const rect = topBar.getBoundingClientRect();
-            const extraGap = window.innerWidth <= 768 ? 14 : 18;
-            document.documentElement.style.setProperty('--glass-top-space', `${Math.ceil(rect.top + rect.height + extraGap)}px`);
-        }
+        const updateGlassTopSpace = createGlassTopSpacing('#queryTopBar', '--glass-top-space');
 
         function initGlassTopBar() {
-            const topBar = document.getElementById('queryTopBar');
-            if (!topBar) return;
-            if (glassTopResizeObserver) glassTopResizeObserver.disconnect();
-            if ('ResizeObserver' in window) {
-                glassTopResizeObserver = new ResizeObserver(updateGlassTopSpace);
-                glassTopResizeObserver.observe(topBar);
-            }
-            window.addEventListener('resize', updateGlassTopSpace);
-            requestAnimationFrame(updateGlassTopSpace);
+            updateGlassTopSpace.observe();
         }
 
         function toggleQueryMeta() {
@@ -1989,7 +1974,7 @@
             const collapsed = card.classList.toggle('collapsed');
             const button = card.querySelector('.glass-meta-header');
             if (button) button.setAttribute('aria-expanded', String(!collapsed));
-            requestAnimationFrame(updateGlassTopSpace);
+            updateGlassTopSpace();
         }
 
         // 页面加载完成后执行
@@ -3137,7 +3122,7 @@
                 }
 
                 statusSection.style.display = hasAnyStatus ? 'flex' : 'none';
-                requestAnimationFrame(updateGlassTopSpace);
+                updateGlassTopSpace();
 
             } catch (error) {
                 console.error('更新状态信息失败:', error);
@@ -3153,7 +3138,7 @@
             
             if (!battles || battles.length === 0) {
                 filterControlArea.style.display = 'none';
-                requestAnimationFrame(updateGlassTopSpace);
+                updateGlassTopSpace();
                 return;
             }
             
@@ -3183,7 +3168,7 @@
             mapFilterToggle.onclick = function() {
                 mapFilterToggle.classList.toggle('expanded');
                 mapFilterBar.classList.toggle('expanded');
-                requestAnimationFrame(updateGlassTopSpace);
+                updateGlassTopSpace();
             };
             
             // 设置今日筛选复选框事件
@@ -3204,7 +3189,7 @@
             };
             
             filterControlArea.style.display = 'block';
-            requestAnimationFrame(updateGlassTopSpace);
+            updateGlassTopSpace();
         }
         
         // 应用所有筛选条件

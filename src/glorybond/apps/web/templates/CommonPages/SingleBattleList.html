@@ -29,7 +29,6 @@
             max-width: 1200px;
             margin: 0 auto;
             padding: var(--top-info-space, 152px) 20px 20px;
-            transition: padding-top 0.25s ease;
         }
 
         body.player-profile-collapsed .container {
@@ -1565,6 +1564,7 @@
         }
     </style>
     <script>{% include 'CommonPages/battle_helpers.js' %}
+        {% include 'CommonPages/glass_motion.js' %}
         {% include 'CommonPages/battle_list_pager.js' %}</script>
     <script>
         (function() {
@@ -1766,7 +1766,7 @@
         let allBattles = [];
         let currentMapFilter = '全部';
         let showTodayOnly = false; // 是否仅显示今日战局
-        let topInfoResizeObserver = null;
+        const updateTopInfoSpace = createGlassTopSpacing('.top-info-bar', '--top-info-space', 250);
         let profileData = null; // 添加全局变量存储profile数据
         let heroMap = {}; // Hero ID -> Name 映射
         const modalLinkTimers = new WeakMap();
@@ -1920,30 +1920,8 @@
             updateTopInfoSpace();
         }
 
-        function updateTopInfoSpace() {
-            const bar = document.querySelector('.top-info-bar');
-            if (!bar) return;
-
-            requestAnimationFrame(() => {
-                const styles = window.getComputedStyle(bar);
-                const top = parseFloat(styles.top) || 0;
-                const bottomGap = window.innerWidth <= 768 ? 14 : 18;
-                const height = Math.ceil(bar.getBoundingClientRect().height + top + bottomGap);
-                document.documentElement.style.setProperty('--top-info-space', `${height}px`);
-            });
-        }
-
         function initTopInfoBarSpacing() {
-            const bar = document.querySelector('.top-info-bar');
-            if (!bar) return;
-
-            updateTopInfoSpace();
-            window.addEventListener('resize', updateTopInfoSpace);
-
-            if ('ResizeObserver' in window) {
-                topInfoResizeObserver = new ResizeObserver(updateTopInfoSpace);
-                topInfoResizeObserver.observe(bar);
-            }
+            updateTopInfoSpace.observe();
         }
 
         function showModalLinkLoading(message = '正在跳转，请稍候...') {
@@ -2265,7 +2243,7 @@
                 if (data.btlist?.invisible || data.btlist?.unavailable) {
                     if (data.btlist.unavailable) document.querySelector('#hiddenMessage h3').textContent = '战绩暂不可用';
                     showHiddenRoleProfile(data.profile, 'playerProfileCard', 'playerProfileSummary');
-                    requestAnimationFrame(updateTopInfoSpace);
+                    updateTopInfoSpace();
                     showHiddenMessage(data.btlist.invisDes || '战绩已隐藏');
                     return;
                 }

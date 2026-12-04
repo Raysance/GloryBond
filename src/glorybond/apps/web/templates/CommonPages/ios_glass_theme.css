@@ -97,7 +97,7 @@ body.ios-glass-page .battle-item {
     backdrop-filter: blur(20px) saturate(180%);
     -webkit-backdrop-filter: blur(20px) saturate(180%);
     content-visibility: auto;
-    contain-intrinsic-size: 96px;
+    contain-intrinsic-size: auto 96px;
 }
 
 body.ios-glass-page .battle-item.win-bg {
@@ -122,7 +122,6 @@ body.ios-glass-page .battle-item:hover {
 
 body.ios-glass-page.glass-top-fixed .container {
     padding-top: var(--glass-top-space, 196px);
-    transition: padding-top 0.24s ease;
 }
 
 body.ios-glass-page .glass-top-bar {
@@ -831,13 +830,22 @@ body.ios-glass-page .modal-link-loading-overlay {
     justify-content: center;
     z-index: 15000;
     opacity: 0;
+    visibility: hidden;
     pointer-events: none;
-    transition: opacity 0.25s ease;
+    transition: opacity 0.25s ease, visibility 0s linear 0.25s;
 }
 
 body.ios-glass-page .modal-link-loading-overlay.show {
     opacity: 1;
+    visibility: visible;
     pointer-events: all;
+    transition-delay: 0s;
+}
+
+/* Hidden full-screen glass must not keep an invisible spinner running. */
+body.ios-glass-page .modal-link-loading-overlay:not(.show) .modal-link-loading-spinner,
+body.ios-glass-page .modal-overlay:not(.show) .tip-icon {
+    animation-play-state: paused;
 }
 
 body.ios-glass-page .modal-link-loading-content {
@@ -931,7 +939,7 @@ body.ios-glass-page .modal-link-loading-spinner {
         box-shadow:
             0 7px 16px rgba(44, 62, 80, 0.08),
             inset 0 1px 1px rgba(255, 255, 255, 0.62);
-        contain-intrinsic-size: 88px;
+        contain-intrinsic-size: auto 88px;
     }
 
     body.ios-glass-page #periodTopBar .date-filter-bar,
