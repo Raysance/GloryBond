@@ -77,6 +77,35 @@ class FunctionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await catalog.call("query_player", {}, denied)).code, "FUNCTION_UNAVAILABLE")
         handler.assert_not_called()
 
+    async def test_search_relaxes_keywords_without_relaxing_category_or_authorization(self):
+        catalog, handler = self.make_catalog()
+        catalog.register(name="query_activity", description="查询玩家活动", category="activity",
+            args_model=ValueArgs, handler=handler)
+        catalog.register(name="restricted_status", description="玩家状态", category="players",
+            args_model=ValueArgs, handler=handler, scopes=("private.read",))
+        ctx = context()
+        exact = catalog.search(SearchFunctionsArgs(query="玩家 状态"), ctx)
+        self.assertEqual(exact["match_mode"], "all_terms")
+        self.assertEqual([item["name"] for item in exact["functions"]], ["query_player"])
+        first = catalog.search(SearchFunctionsArgs(query="玩家 状态 不存在", limit=1), ctx)
+        self.assertEqual(first["match_mode"], "partial_terms")
+        self.assertEqual(first["functions"][0]["name"], "query_player")
+        self.assertEqual(first["functions"][0]["matched_terms"], ["玩家", "状态"])
+        self.assertEqual(first["total"], 2)
+        self.assertEqual(first["next_offset"], 1)
+        second = catalog.search(SearchFunctionsArgs(query="玩家 状态 不存在", offset=1, limit=1), ctx)
+        self.assertEqual(second["functions"][0]["name"], "query_activity")
+        self.assertIsNone(second["next_offset"])
+        filtered = catalog.search(SearchFunctionsArgs(query="玩家 状态 不存在", category="activity"), ctx)
+        self.assertEqual([item["name"] for item in filtered["functions"]], ["query_activity"])
+        self.assertEqual(filtered["search_scope"], {"category": "activity", "function_count": 1})
+        named = catalog.search(SearchFunctionsArgs(query="query_activity 玩家 状态"), ctx)
+        self.assertEqual(named["functions"][0]["name"], "query_activity")
+        self.assertEqual(catalog.search(SearchFunctionsArgs(query="query_activity", category="players"), ctx)["total"], 0)
+        self.assertEqual(catalog.search(SearchFunctionsArgs(query="玩家"), context(scopes=()))["total"], 0)
+        self.assertEqual(catalog.search(SearchFunctionsArgs(query="完全不匹配"), ctx)["total"], 0)
+        handler.assert_not_called()
+
     async def test_identical_calls_execute_once_but_different_runs_are_isolated(self):
         catalog, handler = self.make_catalog()
         ctx = context()
@@ -280,9 +309,13 @@ class BindingsTests(unittest.IsolatedAsyncioTestCase):
         functions["single_process"].assert_called_once_with(rcv_msg="有效别名战报$")
         await catalog.call("single_process", {"player": "player", "days_ago": 1}, ctx)
         functions["single_process"].assert_called_with(rcv_msg="有效别名战报$1")
-        for term in ("上次离线", "上次下线", "上次登录", "多久没上线"):
+        for term in ("上次离线", "上次下线", "上次登录", "多久没上线",
+                     "Steam 玩家最后在线 离线时间 状态", "营地 战绩 上次游戏 时间",
+                     "player_status_process 玩家状态 离线"):
             matches = catalog.search(SearchFunctionsArgs(query=term), ctx)["functions"]
             self.assertIn("player_status_process", [item["name"] for item in matches])
+            if term.startswith("player_status_process"):
+                self.assertEqual(matches[0]["name"], "player_status_process")
         catalog.describe("player_status_process", ctx)
         status = functions["player_status_process"]
         for arguments in ({"realname": "invented"}, {"realname": "player", "roleid": 999}):

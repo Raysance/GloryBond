@@ -48,6 +48,7 @@ GloryBond 将 QQ Bot、Web 和共享 AI 能力统一维护在 `Raysance/GloryBon
 
 ## 架构与数据约定
 
+- `agent/function_calls.py` 的业务函数搜索先在当前授权与分类范围内匹配全部关键词，无结果时返回部分匹配候选，完整函数名优先、再按命中关键词数排序，保留分页并明示 `match_mode`、`matched_terms` 与 `search_scope`。空查询按分类浏览；搜索空结果不能证明外部服务缺少某字段，单一分类不能代表完整目录。仍由模型按描述选择、披露参数后执行，不自动调用候选、不扩大授权或以主提示词特例修补漏检。
 - 当前本地与生产模型配置均使用 `ModelProfiles.active: original`，暂停 OpenAI 官方供应：QQ 聊天、回复整理、角色与业务文案恢复 DeepSeek，本地聊天恢复 ZenMux 的 DeepSeek，识图使用豆包，文档与音视频使用 DeepSeek，生图恢复第三方 APIMart。原 OpenAI profile 与密钥保留以便后续切换，不能因仍保留配置就视为当前启用；切换时检查环境覆盖并重启相关进程。
 - 模型切换通过 `config/settings.py#_apply_model_profile` 投影 `ModelProfiles.active`（可由 `HOK_MODEL_PROFILE` 覆盖）。`original` 使用原顶层配置；命名 profile 仅替换 ChatAPI、VisionAPI、DocumentAPI、MediaAPI、ASRAPI、ImageGenerationAPI 与 LocalAgent.llm，不覆盖业务配置或复制密钥。`openai` 使用 HOK_OPENAI_API_KEY，ChatAPI、LocalAgent.llm 与文档聊天用的 DocumentAPI 使用 gpt-6.2-sol / medium，VisionAPI 与 MediaAPI 保留 gpt-6.1-sol / medium，ASR 为 gpt-transcribe，生图为 gpt-image-2.6-flare。QQ、Web、回复整理、角色生成、业务文案和旧联网文案均经对应配置；原供应商及备用完整保留，OpenAI profile 不自动继承旧备用。search/fetch 密钥继续独立。Responses 在 `agent/openai_responses.py` 适配原循环，store=false，保留输出 phase、加密推理与 call_id，同批工具全部返回后继续；流未完成不执行部分调用，供应商专用状态不发给其他协议。文件引用标明供应商，切换后不混用旧ID；图片与媒体分析缓存包含模型/推理配置，转写缓存按ASR供应商隔离。用量保留原生字段并统一投影文本、缓存、推理计数，美元与人民币估价分别汇总；生图图片token单独计价。官方生图通过既有业务接口返回字节并由文件/产物边界保存，不因超时自动重复提交。本地Web命名profile中明确提供的视觉/文档/媒体/ASR服务使用本地端点、代理与密钥，未覆盖及original继续继承worker；不把服务器回环代理用于本地请求。具体配置、验证与回切见共享AI README。
 

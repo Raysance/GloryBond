@@ -81,20 +81,34 @@ class FunctionCatalog:
                 and (not ctx.request.metadata.get("automation_rule_id") or spec.effect == "read")}
 
     def search(self, args, ctx):
-        terms = args.query.casefold().split()
-        matches = [spec for spec in self.available(ctx).values()
-                   if (not args.category or args.category == spec.category)
-                   and all(term in f"{spec.name} {spec.description} {spec.category}".casefold()
-                           for term in terms)]
+        terms = list(dict.fromkeys(args.query.casefold().split()))
+        available = self.available(ctx)
+        candidates = []
+        for spec in available.values():
+            if args.category and args.category != spec.category:
+                continue
+            text = f"{spec.name} {spec.description} {spec.category}".casefold()
+            candidates.append((spec, [term for term in terms if term in text]))
+        matches = [(spec, hits) for spec, hits in candidates if len(hits) == len(terms)]
+        match_mode = "all_terms" if terms else "browse"
+        if terms and not matches:
+            matches = sorted(((spec, hits) for spec, hits in candidates if hits),
+                             key=lambda item: (item[0].name.casefold() in terms, len(item[1])), reverse=True)
+            match_mode = "partial_terms" if matches else "none"
         page = matches[args.offset:args.offset + args.limit]
         return {"functions": [{"name": s.name, "description": s.description,
-                    "category": s.category, "effect": s.effect} for s in page],
-                "categories": sorted({s.category for s in self.available(ctx).values()}),
+                    "category": s.category, "effect": s.effect, "matched_terms": hits} for s, hits in page],
+                "categories": sorted({s.category for s in available.values()}),
+                "match_mode": match_mode,
+                "search_scope": {"category": args.category or None, "function_count": len(candidates)},
                 "total": len(matches),
                 "next_offset": args.offset + len(page) if args.offset + len(page) < len(matches) else None,
-                "notice": "这里只列已登记业务函数，空结果不代表数据库没有对应数据或筛选维度；"
+                "notice": "这里只搜索当前授权及所选分类；单一分类不代表完整目录。"
+                          "partial_terms为部分关键词候选，须按描述确认用途。"
+                          "空结果可缩短关键词或用空查询按分类浏览，不能据此断言服务没有某字段或能力；"
+                          "已知完整函数名可直接describe_hok_function核对。"
                           "自定义战绩统计使用game_data语义SQL，底蕴及同局评估使用power_data独立查询。"
-                          "先describe_hok_function读取选中函数参数，再调用；未列出的函数不可执行。"}
+                          "先describe_hok_function读取选中函数参数，再调用；未登记或未获授权的函数不可执行。"}
 
     def _state(self, ctx):
         if not hasattr(ctx, "_hok_function_state"):
@@ -188,7 +202,8 @@ class FunctionArgs(BaseModel):
 
 
 class SearchFunctionsArgs(FunctionArgs):
-    query: str = Field(default="", max_length=100, description="用途、名称或关键词；空字符串按分类浏览")
+    query: str = Field(default="", max_length=100,
+        description="用途、名称或空格分隔的关键词；优先全部匹配，无结果返回部分匹配候选；空字符串按分类浏览")
     category: str = Field(default="", max_length=80)
     offset: int = Field(default=0, ge=0, le=10000, strict=True)
     limit: int = Field(default=5, ge=1, le=8, strict=True)
