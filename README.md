@@ -378,7 +378,7 @@ QQ AI 聊天也可直接问 `@机器人 昵称上次什么时候下线，现在�
 
 支持连续追问、查询战绩和数据分析。群聊回复会 @ 本次提问者，通常简短回答；需要完整内容时可要求展开。内容较多时，可以按完整意思分几条发送。
 
-模型配置支持整体切换：`ModelProfiles.active: openai` 使用官方 OpenAI 项目密钥，AI 聊天（ChatAPI、LocalAgent.llm 与文档聊天用的 DocumentAPI）采用 `gpt-6.2-sol`，VisionAPI 与 MediaAPI 保留 `gpt-6.1-sol`，推理等级均为 `reasoning.effort=medium`，语音转写采用 `gpt-transcribe`，生图采用 `gpt-image-2.6-flare`。切为 `original` 并重启即恢复保留的 DeepSeek、豆包、ZenMux、百炼备用及 APIMart 配置。两套密钥分别保存在原 `.env`，不写入源码；本地 profile 的媒体服务使用本地代理配置，避免继承服务器回环地址；每轮最多两个工具、独立识图工具和原有总预算保持。search/fetch 继续使用独立 DeepSeek 工具接口。详见[模型配置与切换](src/glorybond/agent/README.md#模型配置与切换)。
+当前本地与生产使用 `ModelProfiles.active: original`，暂停 OpenAI 官方 API。QQ AI 聊天、回复整理、角色生成和业务文案恢复 DeepSeek，保留百炼备用；本地聊天使用 ZenMux 的 DeepSeek，识图使用豆包，文档及音视频使用 DeepSeek，生图使用第三方 APIMart 的 `gpt-image-2`。原 OpenAI profile 与密钥保留，后续仍可整体切换；切换须核对 `HOK_MODEL_PROFILE` 环境覆盖并重启服务。每轮最多两个工具及原有总预算保持，search/fetch 继续使用独立 DeepSeek 工具接口。详见[模型配置与切换](src/glorybond/agent/README.md#模型配置与切换)。
 
 正文缩写按私有配置 `StaticVariables.common_expr` 展开。已登记玩家简称应保留自己的身份，若被误替换为其他昵称，需删除冲突映射、同步线上配置并通过部署重启生效；见[聊天说明](docs/manual/chapters/chat.md)。
 

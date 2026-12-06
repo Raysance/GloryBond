@@ -4,13 +4,15 @@
 
 ## 模型配置与切换
 
+当前本地与生产使用 `ModelProfiles.active: original`，暂停 OpenAI 官方 API。QQ 聊天、回复整理、角色生成和业务文案使用 DeepSeek 官方 `deepseek-flash`，保留百炼 `kimi-k3` 备用；本地文字聊天使用 ZenMux 的 `deepseek/deepseek-v4.1-flash`。识图恢复豆包 Seed 2.1 Pro，文档及音视频恢复 DeepSeek，生图恢复第三方 APIMart 的 `gpt-image-2`。停用的是 OpenAI 官方供应，第三方生图继续保留。配置回切时仅更新 active，检查 `.env`、进程及服务配置没有 `HOK_MODEL_PROFILE=openai` 覆盖，私有配置单独经 SSH 同步后通过现有部署工作流重启。
+
 私有 `config.yaml` 保留原来的顶层模型配置。`ModelProfiles.active: original` 使用原配置，`active: openai` 应用 `ModelProfiles.profiles.openai` 的模型覆盖；也可用 `HOK_MODEL_PROFILE` 指定。切换后重启 Bot/Web 和正在运行的本地控制台，不迁移或清空聊天、登录态及业务数据。私有 `.env` 新增 `HOK_OPENAI_API_KEY`，其他密钥原样保留。切回只需改 active，无需重新填写旧模型与密钥。
 
 OpenAI profile 的 ChatAPI、VisionAPI、DocumentAPI、MediaAPI 与 LocalAgent.llm 均配置 `base_url: https://api.openai.com/v1`、`api_key_env: HOK_OPENAI_API_KEY`、`protocol: openai_responses`、`reasoning_effort: medium`；ChatAPI、LocalAgent.llm 与文档聊天用的 DocumentAPI 的 `model` 为 `gpt-6.2-sol`，VisionAPI 与 MediaAPI 保留 `gpt-6.1-sol`。ASRAPI 使用同一账号的 `gpt-transcribe / protocol: openai`；ImageGenerationAPI 使用 `gpt-image-2.6-flare / protocol: openai`，默认 medium 画质、PNG，保留参考图参数及原产物交付方式。各服务显式配置 proxy_url，本地可直连，生产使用现有 Clash。本地 profile 明确覆盖的视觉、文档、媒体和ASR使用本地服务设置，不继承服务器回环代理；original 延续原先的 worker 继承方式。profile 按完整服务替换，OpenAI 不继承原百炼备用；未配置 profile 的旧部署行为不变。示例结构：
 
 ```yaml
 ModelProfiles:
-  active: openai # 改为 original 后重启即可恢复顶层配置
+  active: original # 当前使用顶层原配置；改为 openai 并重启可启用下方覆盖
   profiles:
     openai:
       ChatAPI:
