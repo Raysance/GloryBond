@@ -1,7 +1,8 @@
-"""Original tracebacks as literal-text reports to trusted QQ destinations."""
+"""Literal-text error reports to their original QQ conversation."""
 from collections import OrderedDict
 from datetime import datetime
 import logging
+from pathlib import Path
 from threading import Lock
 import time
 import traceback
@@ -13,6 +14,28 @@ from glorybond.agent.tool_errors import exception_details
 
 _recent = OrderedDict()
 _lock = Lock()
+_PROJECT_ROOT = Path(__file__).resolve().parents[4]
+
+
+def compact_traceback(error):
+    """Keep exception chains and their final frames, without source-code lines."""
+    summary = traceback.TracebackException.from_exception(error, limit=-5, lookup_lines=False)
+    pending = [summary]
+    seen = set()
+    while pending:
+        item = pending.pop()
+        if id(item) in seen:
+            continue
+        seen.add(id(item))
+        frames = []
+        for frame in item.stack:
+            path = Path(frame.filename)
+            filename = str(path.relative_to(_PROJECT_ROOT)) if path.is_relative_to(_PROJECT_ROOT) else path.name
+            frames.append(traceback.FrameSummary(filename, frame.lineno, frame.name, line=""))
+        item.stack = traceback.StackSummary.from_list(frames)
+        pending.extend(child for child in (item.__cause__, item.__context__) if child is not None)
+        pending.extend(item.exceptions or ())
+    return "精简 traceback（每段最多最后5层调用，完整信息见服务日志）\n" + "".join(summary.format())
 
 
 def readable_reason(details):
@@ -41,14 +64,14 @@ def readable_reason(details):
     return "处理过程中发生异常，本次操作未能完整完成。"
 
 
-def build_report(error, *, operation, report_id, partial=False):
+def build_report(error, *, operation, report_id, partial=False, compact=False):
     details = exception_details(error, phase=operation)
     reason = readable_reason(details)
     timestamp = datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(timespec="seconds")
     nodes = [f"{operation}异常\n{reason}\n"
              + ("已有结果继续保留，其余部分未完成。\n" if partial else "")
              + f"时间：{timestamp}\n报告编号：{report_id}"]
-    nodes.append("".join(traceback.format_exception(error)))
+    nodes.append(compact_traceback(error) if compact else "".join(traceback.format_exception(error)))
     return nodes
 
 
@@ -86,27 +109,22 @@ def report_exception(error, *, operation, event=None, group_id=None, private=Fal
         if not _claim(key, interval=300):
             return False
         report_id = uuid4().hex[:10]
-        nodes = build_report(error, operation=operation, report_id=report_id, partial=partial)
-        logging.getLogger(__name__).error("QQ_ERROR_REPORT %s", "\n\n".join(nodes))
+        nodes = build_report(error, operation=operation, report_id=report_id, partial=partial, compact=target[0] == "group")
+        logging.getLogger(__name__).error("QQ_ERROR_REPORT %s", nodes[0],
+                                         exc_info=(type(error), error, error.__traceback__))
         options = {"sender_name": "机器人诊断", "title": operation + "异常", "preview": nodes[0].splitlines()[1],
                    "metadata": {"source": "diagnostic", "error_report_id": report_id}}
-        published = False
+        if event is not None:
+            add_forward_msg(nodes, event=event, **options)
+        elif target[0] == "group":
+            add_group_forward_msg(nodes, group_qid=target[1], **options)
+        else:
+            add_msg(MessageSegment.text("\n\n".join(nodes)), msg_type="private", to_id=target[1], metadata=options["metadata"])
         try:
-            if event is not None:
-                add_forward_msg(nodes, event=event, **options)
-            elif target[0] == "group":
-                add_group_forward_msg(nodes, group_qid=target[1], **options)
-            else:
-                add_msg(MessageSegment.text("\n\n".join(nodes)), msg_type="private", to_id=target[1], metadata=options["metadata"])
-            published = True
-            try:
-                error._qq_reported = True
-            except (AttributeError, TypeError):
-                pass
-        finally:
-            if target[0] != "private" or str(target[1]) != str(confs["QQBot"]["super_qid"]):
-                add_msg(MessageSegment.text("\n\n".join(nodes)), msg_type="private", to_id=confs["QQBot"]["super_qid"], metadata=options["metadata"])
-        return published
+            error._qq_reported = True
+        except (AttributeError, TypeError):
+            pass
+        return True
     except Exception as notice_error:
         logging.getLogger(__name__).error("QQ_ERROR_REPORT_FAILED error_type=%s", type(notice_error).__name__)
         return False

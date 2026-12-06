@@ -25,26 +25,29 @@ class ErrorReportTests(unittest.IsolatedAsyncioTestCase):
     def payloads(self):
         return [json.loads(c.args[1]) for c in self.queue.lpush.call_args_list]
 
-    def test_group_reports_are_literal_forwards_and_keep_admin_notice(self):
+    def test_group_reports_are_literal_forwards_without_admin_copy(self):
         event = SimpleNamespace(group_id=123, message_id=456)
         self.assertTrue(errors.report_exception(ValueError("invalid [CQ:at,qq=all]"), operation="查询", event=event))
-        group, admin = self.payloads()
+        group, = self.payloads()
         self.assertEqual((group["kind"], group["toid"]), ("group_forward", 123))
-        self.assertEqual(admin["type"], "private")
         self.assertEqual(group["automation_metadata"]["source"], "diagnostic")
         for node in group["messages"]:
             self.assertEqual(node["data"]["content"][0]["type"], "text")
+        self.assertIn("精简 traceback", group["messages"][1]["data"]["content"][0]["data"]["text"])
+        self.assertIn("invalid [CQ:at,qq=all]", group["messages"][1]["data"]["content"][0]["data"]["text"])
 
     def test_private_input_does_not_get_routed_to_default_group(self):
         event = SimpleNamespace(message_id=456, get_user_id=lambda: "321")
         errors.report_exception(RuntimeError("failure"), operation="私聊处理", event=event)
+        self.assertEqual(len(self.payloads()), 1)
         self.assertTrue(all(p["type"] == "private" for p in self.payloads()))
         self.assertEqual(self.payloads()[0]["toid"], 321)
+        self.assertNotIn("精简 traceback", json.dumps(self.payloads(), ensure_ascii=False))
 
     def test_background_failure_uses_configured_group_and_is_throttled(self):
         self.assertTrue(errors.report_exception(TimeoutError(), operation="定时任务"))
         self.assertFalse(errors.report_exception(TimeoutError(), operation="定时任务"))
-        self.assertEqual(len(self.payloads()), 2)
+        self.assertEqual(len(self.payloads()), 1)
         group = self.payloads()[0]
         self.assertEqual(str(group["toid"]), str(sender.confs["QQBot"]["group_qid"]))
         self.assertIn("超时", group["messages"][0]["data"]["content"][0]["data"]["text"])
@@ -52,12 +55,12 @@ class ErrorReportTests(unittest.IsolatedAsyncioTestCase):
     def test_different_foreground_requests_are_not_throttled_together(self):
         for message_id in (1, 2):
             errors.report_exception(ValueError("bad"), operation="查询", event=SimpleNamespace(group_id=123, message_id=message_id))
-        self.assertEqual(len(self.payloads()), 4)
+        self.assertEqual(len(self.payloads()), 2)
 
     def test_queue_failure_does_not_escape_or_recurse(self):
         self.queue.lpush.side_effect = ConnectionError("queue offline")
         self.assertFalse(errors.report_exception(RuntimeError("original"), operation="查询"))
-        self.assertEqual(self.queue.lpush.call_count, 2)
+        self.assertEqual(self.queue.lpush.call_count, 1)
 
     def test_cancellation_does_not_send_anything(self):
         self.assertFalse(errors.report_exception(asyncio.CancelledError(), operation="对话"))
@@ -89,6 +92,57 @@ class ErrorReportTests(unittest.IsolatedAsyncioTestCase):
         report = "\n".join(errors.build_report(error, operation="读取", report_id="test"))
         self.assertIn(message, report)
         self.assertIn("HTTP 403", report)
+
+    def test_group_traceback_keeps_chain_and_last_frames_but_log_is_complete(self):
+        namespace = {}
+        filename = str(errors._PROJECT_ROOT / 'src/glorybond/failure_fixture.py')
+        source = '\n'.join(f'def frame_{i}():\n    frame_{i+1}()' for i in range(7))
+        source += '\ndef frame_7():\n    raise TimeoutError("upstream timed out")'
+        exec(compile(source, filename, 'exec'), namespace)
+        try:
+            try:
+                namespace['frame_0']()
+            except TimeoutError as cause:
+                raise RuntimeError('operation incomplete') from cause
+        except RuntimeError as error:
+            self.assertTrue(errors.report_exception(error, operation="查询", event=SimpleNamespace(group_id=123, message_id=456)))
+            group, = self.payloads()
+            text = group['messages'][1]['data']['content'][0]['data']['text']
+            self.assertIn('TimeoutError: upstream timed out', text)
+            self.assertIn('RuntimeError: operation incomplete', text)
+            self.assertIn('direct cause', text)
+            self.assertIn('in frame_3', text)
+            self.assertIn('in frame_7', text)
+            self.assertNotIn('in frame_0', text)
+            self.assertIn('src/glorybond/failure_fixture.py', text)
+            self.assertNotIn(str(errors._PROJECT_ROOT), text)
+            self.assertNotIn("raise RuntimeError", text)
+            logged = errors.logging.getLogger().error.call_args
+            full = ''.join(traceback.format_exception(*logged.kwargs['exc_info']))
+            self.assertEqual(full, ''.join(traceback.format_exception(error)))
+            self.assertIn('in frame_0', full)
+            self.assertIn(filename, full)
+            self.assertIn(group['automation_metadata']['error_report_id'], logged.args[1])
+
+    def test_compact_traceback_preserves_implicit_context_and_exception_groups(self):
+        try:
+            try:
+                raise ValueError('original input')
+            except ValueError:
+                raise ExceptionGroup('parallel failures', [TimeoutError('deadline'), RuntimeError('downstream')])
+        except ExceptionGroup as error:
+            text = errors.compact_traceback(error)
+        for expected in ('ValueError: original input', 'During handling', 'parallel failures',
+                         'TimeoutError: deadline', 'RuntimeError: downstream'):
+            self.assertIn(expected, text)
+        self.assertNotIn('raise ', text)
+
+    def test_duplicate_exception_is_not_sent_twice(self):
+        error = RuntimeError('failure')
+        event = SimpleNamespace(group_id=123, message_id=456)
+        self.assertTrue(errors.report_exception(error, operation='查询', event=event))
+        self.assertFalse(errors.report_exception(error, operation='兜底', event=event))
+        self.assertEqual(len(self.payloads()), 1)
 
     async def test_diagnostic_delivery_failure_does_not_generate_another_report(self):
         payload = {"type": "group", "toid": 123, "kind": "group_forward", "messages": [],
