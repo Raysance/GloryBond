@@ -334,6 +334,7 @@ async def prepare_live_chat_request(event, common_expressions, default_use_memor
 
 def prepare_chat_request(event, common_expressions, default_use_memory):
     from glorybond.features.facade import qid2nick
+    from glorybond.apps.qq.rules import is_private_ai_request
 
     user_id = event.get_user_id()
     group_id = getattr(event, "group_id", None)
@@ -341,7 +342,8 @@ def prepare_chat_request(event, common_expressions, default_use_memory):
     original_parts = [str(_field(segment, "data", {}).get("text", ""))
                       for segment in segments if _field(segment, "type") == "text"]
     original_text = "".join(original_parts) if original_parts else event.get_plaintext()
-    text = event.get_plaintext().strip().lstrip("#＃").strip()
+    text = event.get_plaintext().strip()
+    text = text[1:].strip() if is_private_ai_request(event) else text.lstrip("#＃").strip()
     for source in sorted(common_expressions, key=len, reverse=True):
         text = re.sub(re.escape(source), common_expressions[source], text)
 

@@ -42,6 +42,26 @@ class EventRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await EVENT_RULES.judge_to_me(EventStub("＃查询")))
         self.assertFalse(await EVENT_RULES.judge_to_me(EventStub("普通聊天")))
 
+    async def test_private_slash_reuses_direct_ai_route_and_skips_other_commands(self):
+        for text in ("/查询我的时长和在线状态", "/#查询", "/##e", "/ https://b23.tv/example"):
+            event = EventStub(text)
+            event.message_type = "private"
+            self.assertTrue(await EVENT_RULES.judge_direct_ai_request(event))
+            self.assertTrue(await EVENT_RULES.judge_bot_addressed(event))
+            self.assertFalse(await EVENT_RULES.judge_to_me(event))
+            self.assertFalse(await EVENT_RULES.judge_super_command(event))
+            self.assertFalse(await EVENT_RULES.judge_bili_share(event))
+            with patch.object(ZFUNC, "get_battle_invisible_disabled_qids", return_value=["10001"]):
+                self.assertTrue(await EVENT_RULES.judge_qid_blocked(event))
+            event.message_type = "group"
+            self.assertFalse(await EVENT_RULES.judge_direct_ai_request(event))
+            self.assertFalse(await EVENT_RULES.judge_bot_addressed(event))
+
+    def test_direct_and_hash_chat_share_the_same_handler(self):
+        tree = ast.parse((Path(__file__).parents[1] / 'src/glorybond/apps/qq/events.py').read_text())
+        handler = next(node for node in tree.body if isinstance(node, ast.AsyncFunctionDef) and node.name == 'f_chat')
+        self.assertEqual({decorator.func.value.id for decorator in handler.decorator_list}, {'_direct_chat', '_chat'})
+
     def mentioned(self, text, segments, *, to_me=False):
         event = EventStub(text)
         event.self_id = 10

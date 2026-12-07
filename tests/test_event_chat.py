@@ -22,6 +22,16 @@ class FakeEvent:
 
 
 class ChatEventTests(unittest.TestCase):
+    def test_private_slash_removes_one_prefix_and_keeps_original_and_content(self):
+        event = FakeEvent(" /查询这个路径 /tmp/example 和 #关键词", message_id=42)
+        event.message_type = "private"
+        request = CHAT_HANDLER.prepare_chat_request(event, {}, True)
+        self.assertEqual(request["user_text"], "查询这个路径 /tmp/example 和 #关键词")
+        self.assertEqual(request["original_user_text"], event.text)
+        self.assertEqual(request["message_id"], 42)
+        event.message_type = "group"
+        self.assertTrue(CHAT_HANDLER.prepare_chat_request(event, {}, True)["user_text"].startswith("/"))
+
     def setUp(self):
         self.original_nick = ZFUNC.qid2nick
         ZFUNC.qid2nick = lambda user_id: "Alice"

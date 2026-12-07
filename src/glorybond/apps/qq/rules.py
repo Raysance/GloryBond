@@ -20,8 +20,13 @@ def is_bot_request_message(event):
     return raw_msg.startswith("#") or raw_msg.startswith("＃")
 
 
+def is_private_ai_request(event):
+    return (getattr(event, "message_type", None) == "private"
+            and event.get_plaintext().strip().startswith("/"))
+
+
 async def judge_qid_blocked(event):
-    if not (is_bot_request_message(event) or is_direct_bot_mention(event)):
+    if not await judge_bot_addressed(event):
         return False
     return not is_battle_visible_qid_enabled(event.get_user_id())
 
@@ -64,11 +69,11 @@ def is_direct_bot_mention(event):
 
 
 async def judge_direct_ai_request(event):
-    return is_direct_bot_mention(event) and not is_bot_request_message(event)
+    return is_private_ai_request(event) or (is_direct_bot_mention(event) and not is_bot_request_message(event))
 
 
 async def judge_bot_addressed(event):
-    return is_bot_request_message(event) or is_direct_bot_mention(event)
+    return is_bot_request_message(event) or is_direct_bot_mention(event) or is_private_ai_request(event)
 
 
 async def judge_x_subscription(event):
@@ -101,7 +106,8 @@ async def judge_bili_video_subscribe(event):
 async def judge_bili_share(event):
     from glorybond.apps.qq.handlers.bili_video import share_references
 
-    if not confs.get("BiliVideo", {}).get("enabled", True) or is_bot_request_message(event):
+    if (not confs.get("BiliVideo", {}).get("enabled", True)
+            or is_bot_request_message(event) or await judge_direct_ai_request(event)):
         return False
     if str(event.get_user_id()) == str(getattr(event, "self_id", "")) or not share_references(event):
         return False
