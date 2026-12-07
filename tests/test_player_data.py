@@ -51,7 +51,8 @@ class PlayerDataTests(unittest.TestCase):
                 }
             return {
                 "roleList": [
-                    {"roleId": 42, "roleName": "Alice"},
+                    {"roleId": 99, "roleName": "Other", "offlineTime": 1600000000},
+                    {"roleId": 42, "roleName": "Alice", "offlineTime": 1700000000},
                 ],
                 "head": {
                     "mods": [
@@ -92,6 +93,7 @@ class PlayerDataTests(unittest.TestCase):
         self.assertEqual(result["id"], 1001)
         self.assertEqual(result["roleid"], 42)
         self.assertEqual(result["nickname"], "Alice")
+        self.assertEqual(result["last_offline_timestamp"], 1700000000)
         self.assertFalse(result["visible"])
         self.assertEqual(result["details"], [])
 

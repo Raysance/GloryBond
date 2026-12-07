@@ -54,6 +54,8 @@ QQ AI 的玩家状态查询通过 `hok_business` 中的 `player_status_process(r
 
 这是上次游戏离线时间，不是上次登录时间；当前在线或游戏中时也可能保留旧离线记录，不能据此计算持续离线或多久未上线。宿主不返回完整资料或内部账号 ID，不联查战绩、不补造时间，也不启动后台采集。本地 Web 仍未接入 QQ 业务函数目录。离线验证见 `tests/test_player_status.py` 与 `tests/test_hok_function_calls.py`。
 
+排行图片与每日战报也复用 `wzry_data` 已取得的同一份个人资料，将目标角色 `offlineTime` 投影为 `last_offline_timestamp`，不另发请求。“多久没打了”列保留距最近收录对局的时间，下方小字展示距上次离线的天时分秒，两者共用报表统计时刻。资料回退、失败、隐藏及无效时间不冒充本次结果，也不据上次离线记录断言当前离线。
+
 ## 对局走势与回顾接口
 
 SDK 新增 `get_battle_winning_trend`、`get_battle_replay` 和 `get_battle_analysis`，分别返回本局胜率、经济/经验复盘资料，以及包含可用玩家位置、事件、双方经济的完整回顾。三者独立请求，返回完整业务数据，共用既有会话和限速，不自动联查或补齐采样。

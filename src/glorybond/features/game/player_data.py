@@ -337,7 +337,8 @@ def wzry_data(realname,savepath=None,target_userid=None,target_roleid=None,targe
         today_btl_contribute_aver = runtime.calculate_official_battle_contribution_average(today_details, roleid)
     return {"id":userid,"roleid":roleid,"key":realname,"nickname":nickname,"date":str(real_date),"today_num":today_num,"rank_name":rankName,"rank_star":rankStar,"total_num":totalNum,"up_tourna":today_up_tourna,"up_peak":today_up_peak,"map_cnt":today_game_cnt,"btl_aver":today_btl_aver,"btl_contribute_aver":today_btl_contribute_aver,"rank":rankName,"star":starNum,"star_up":starUp,"peak_up":peakUp,"details":today_details,"gaming_info":gaming_info,"visible":BtlVisible,"unaccessible_battles":unaccessible_battles,
             "source_warnings": btlist_data.get("sourceWarnings", []), "client_added": btlist_data.get("clientAdded", 0),
-            "profile_available": profile_available, "avatar_url": roleInfo.get("roleIcon")}
+            "profile_available": profile_available, "avatar_url": roleInfo.get("roleIcon"),
+            "last_offline_timestamp": roleInfo.get("offlineTime") if profile_available else None}
 
 def battle_list_web_payload(payload):
     """Keep native match protocols in private archives, not in list-page downloads."""

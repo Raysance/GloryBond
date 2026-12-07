@@ -55,6 +55,24 @@ class DailyReportTests(unittest.TestCase):
         self.assertEqual((row['games'], row['peak'], row['stars']), (0, 0, 0))
         self.assertEqual(row['last'], 1900000000)
 
+    def test_last_offline_uses_current_profile_independently_of_last_match_and_online_state(self):
+        row = self.build([self.player(last_offline_timestamp=1700000000,
+                                     gaming_info={'in_game': True})],
+                         {'alpha': {'last_game_epoch': 1999999000}})['rows'][0]
+        self.assertEqual(row['last_offline'], 1700000000)
+        self.assertEqual(row['last'], 1999999000)
+
+    def test_offline_missing_invalid_stale_failed_or_hidden_never_falls_back_to_match_time(self):
+        for value in (None, 0, -1, True, '1700000000', 1700000000.5, 2000000001,
+                      1700000000000, 10**30, [], {}):
+            with self.subTest(value=value):
+                row = self.build([self.player(last_offline_timestamp=value)],
+                                 {'alpha': {'last_game_epoch': 1999999000}})['rows'][0]
+                self.assertIsNone(row['last_offline'])
+        for state, failed in (({'profile_available': False}, ()), ({'visible': False}, ()), ({}, ('alpha',))):
+            row = self.build([self.player(last_offline_timestamp=1700000000, **state)], failed=failed)['rows'][0]
+            self.assertIsNone(row['last_offline'])
+
     def test_avatar_cache_needs_only_first_download(self):
         stream = io.BytesIO()
         Image.new('RGB', (8, 8), 'red').save(stream, format='PNG')

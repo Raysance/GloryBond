@@ -53,11 +53,16 @@ def build_daily_report(players, player_names, activity, *, report_date, now, fai
         timestamps = [previous.get('last_game_epoch')]
         timestamps.extend(detail.get('GameTime_Timestamp') for detail in (details or []) if isinstance(detail, dict))
         valid = [value for raw in timestamps if (value := _integer(raw)) is not None and 0 < value <= now]
+        offline_time = player.get('last_offline_timestamp')
+        if not (available and player.get('profile_available', True)
+                and type(offline_time) is int and 0 < offline_time <= now):
+            offline_time = None
         status = '战绩隐藏' if hidden else '查询失败' if key in failed else ''
         rows.append({
             'key': key, 'name': player.get('nickname') or previous.get('nickname') or '昵称未收录',
             'avatar_url': player.get('avatar_url'), 'games': games, 'stars': stars, 'peak': peak,
             'last': max(valid) if valid and not hidden else None, 'status': status,
+            'last_offline': offline_time,
         })
     return {'date': report_date, 'asof': now,
             'asof_text': ztime.epoch_to_text(now, timezone_name='Asia/Shanghai'), 'rows': rows}

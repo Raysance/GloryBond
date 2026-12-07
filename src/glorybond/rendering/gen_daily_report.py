@@ -73,6 +73,12 @@ def render_daily_report(data, avatars=None):
         values = [r[field] for r in rows if r[field] is not None]
         return sum(values) if values else None
 
+    def elapsed_parts(timestamp):
+        days, remainder = divmod(max(0, int(data['asof'] - timestamp)), 86400)
+        hours, remainder = divmod(remainder, 3600)
+        minutes, seconds = divmod(remainder, 60)
+        return days, hours, minutes, seconds
+
     text(56, 54, '每日战报', 48, INK, 700)
     text(1144, 67, data['date'].replace('-', ' / '), 29, MUTED, 450, 'rt')
     line(56, 139, 1144, 139, '#DCE5E1')
@@ -114,19 +120,21 @@ def render_daily_report(data, avatars=None):
         text(638, y + 33, signed(row['stars']), 29, value_color(row['stars']), 600, 'mm')
         text(780, y + 33, '—' if row['games'] is None else row['games'], 29, INK if row['games'] else MUTED, 550, 'mm')
         if row.get('status'):
-            text(995, y + 33, row['status'], 24, MUTED, anchor='mm')
+            text(995, y + 22, row['status'], 24, MUTED, anchor='mm')
         elif row['last']:
-            days, remainder = divmod(max(0, int(data['asof'] - row['last'])), 86400)
-            hours, remainder = divmod(remainder, 3600)
-            minutes, seconds = divmod(remainder, 60)
+            days, hours, minutes, seconds = elapsed_parts(row['last'])
             age_color = GOLD if days >= 7 else '#72847A'
             for x, value, unit in zip((838, 916, 994, 1072), (days, hours, minutes, seconds), '天时分秒'):
-                text(x + 35, y + 33, f'{value:02d}', 25 if value < 100 else 21 if value < 1000 else 16, age_color, 500, 'rm')
-                text(x + 50, y + 33, unit, 19, MUTED, 400, 'mm')
+                text(x + 35, y + 22, f'{value:02d}', 25 if value < 100 else 21 if value < 1000 else 16, age_color, 500, 'rm')
+                text(x + 50, y + 22, unit, 19, MUTED, 400, 'mm')
         else:
-            text(995, y + 33, '暂无记录', 24, MUTED, anchor='mm')
+            text(995, y + 22, '暂无记录', 24, MUTED, anchor='mm')
+        offline_text = ' '.join(f'{value:02d}{unit}' for value, unit in
+                               zip(elapsed_parts(row['last_offline']), '天时分秒')) if row.get('last_offline') else '—'
+        text(985, y + 50, '上次离线 ' + offline_text,
+             17, MUTED, anchor='mm')
     y = start + len(rows) * row_h + 28
     line(56, y, 1144, y, '#DCE5E1')
-    text(56, y + 24, '未打间隔按最近收录对局计算，缺档不代表没有游玩；— 为未取得。', 20, MUTED)
-    text(56, y + 59, '间隔计算至 ' + data['asof_text'] + '；汇总仅计已取得数据，把数按玩家累计。', 20, MUTED)
+    text(56, y + 24, '未打间隔依据已收录对局，缺档不代表没玩；上次离线不代表当前离线；— 为未取得。', 20, MUTED)
+    text(56, y + 59, '统计截至 ' + data['asof_text'] + '（北京时间）；汇总仅计已取得数据，把数按玩家累计。', 20, MUTED)
     return image.resize((1200, height), Image.Resampling.LANCZOS)
