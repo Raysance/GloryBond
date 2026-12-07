@@ -367,7 +367,7 @@ QQ 前台聊天及定时 `agent` 任务共用 `hok_business` 类别。模型先�
 
 `player_status_process(realname)` 使用权威参考目录中的登记玩家键，经现有营地入口调用一次 SDK `get_player_profile`，按配置的 `roleId` 匹配目标角色。只投影当前游戏状态、上次离线时间、查询时间及来源；状态和时间独立保留，时间按北京时间返回。缺失角色、状态或有效时间分别标明未知；`offlineTime` 不代表上次登录时间或持续离线时长，不能用最近对局时间补齐。函数沿用 `game.read` 授权、定义披露和同轮去重，不启用官方客户端或增加轮询。
 
-`steam_playtime_process(realname, start_date, end_date, appid?, offset?, limit?)` 只读取 PostgreSQL 每日 Steam 累计快照的日期范围差分，不在查询时请求 Steam。独立 Steam 玩家枚举包含仅绑定 Steam 的成员；返回逐游戏已知分钟、未知天数、完整性，指定 appid 可读每日明细。按北京时间含首尾，单次最多366天、到昨天为止，游戏分页20条，逐日明细分页31天；首日或缺基线不补造。采集由 QQ scheduler 每日00:05与启动共用一次入口，原有 `game.read`、发现、披露、执行及去重保持。具体范围见[游戏时长](../../../../../docs/manual/chapters/metrics_game_time.md)。
+`steam_playtime_process(realname, start_date, end_date, appid?, offset?, limit?)` 只读取 PostgreSQL 每日 Steam 累计快照的日期范围差分，不在查询时请求 Steam。独立 Steam 玩家枚举包含仅绑定 Steam 的成员；返回逐游戏已知分钟、未知天数、完整性，指定 appid 可读每日明细。按北京时间含首尾，单次最多366天、到昨天为止，游戏分页20条，逐日明细分页31天；首日或缺基线不补造。采集并入 QQ scheduler 的王者 `dump_today` 批次（当前03:25），不在启动时额外采集；日期标签表示相邻凌晨批次之间的区间，结果用 `day_boundary_time` 明示，非零点自然日，原有 `game.read`、发现、披露、执行及去重保持。具体范围见[游戏时长](../../../../../docs/manual/chapters/metrics_game_time.md)。
 
 底蕴改用共享的独立 `analyze_power_database`（`power_data`），直接查询整局 JSON 和全部参赛玩家，不再登记 `recent_power_process` / `power_rank_process`；QQ 固定底蕴命令保留。本地 Web 同样可使用新查询工具。
 

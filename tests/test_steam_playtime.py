@@ -12,18 +12,24 @@ API = import_project_module("glorybond.integrations.steam")
 STORE = import_project_module("glorybond.storage.steam_playtime")
 
 
-def snapshot(day, minutes=100, *, games=None, status="ok", hour=0):
+def snapshot(day, minutes=100, *, games=None, status="ok", hour=3, minute=25):
     day = date.fromisoformat(day)
-    return {"snapshot_date": day, "observed_at": datetime(day.year, day.month, day.day, hour, 5,
+    return {"snapshot_date": day, "observed_at": datetime(day.year, day.month, day.day, hour, minute,
             tzinfo=STEAM.ZONE), "status": status,
             "games": games if games is not None else {"10": {"name": "Game", "minutes": minutes}}}
 
 
 class SteamPlaytimeTests(unittest.TestCase):
+    def setUp(self):
+        for field, value in (("bound_hour", 3), ("bound_minute", 30)):
+            patcher = patch.object(STEAM, field, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
     def summary(self, rows, start="2026-12-01", end="2026-12-02", **kwargs):
         return STEAM.summarize_snapshots(rows, date.fromisoformat(start), date.fromisoformat(end), **kwargs)
 
-    def test_inclusive_calendar_dates_use_next_midnight_and_minutes_not_lifetime(self):
+    def test_inclusive_dates_use_next_archive_batch_and_minutes_not_lifetime(self):
         rows = [snapshot("2026-12-01", 10000), snapshot("2026-12-02", 10060), snapshot("2026-12-03", 10150)]
         rows[0]["observed_at"] = rows[0]["observed_at"].astimezone(timezone.utc)
         result = self.summary(rows, appid=10)
@@ -32,7 +38,8 @@ class SteamPlaytimeTests(unittest.TestCase):
         self.assertEqual([day["minutes"] for day in result["days"]], [60, 90])
         self.assertTrue(result["complete"])
         self.assertTrue(result["estimated"])
-        self.assertEqual(result["days"][0]["observed_from"], "2026-12-01T00:05:00+08:00")
+        self.assertEqual(result["days"][0]["observed_from"], "2026-12-01T03:25:00+08:00")
+        self.assertEqual(result["day_boundary_time"], "03:25")
 
     def test_first_snapshot_never_counts_prior_lifetime_or_missing_days_as_zero(self):
         result = self.summary([snapshot("2026-12-02", 10000), snapshot("2026-12-03", 10000)], appid=10)
@@ -45,7 +52,8 @@ class SteamPlaytimeTests(unittest.TestCase):
     def test_gap_failed_and_late_samples_are_not_interpolated(self):
         for middle, reason in [(None, "missing_snapshot"),
                                (snapshot("2026-12-02", status="unavailable"), "unavailable_snapshot"),
-                               (snapshot("2026-12-02", hour=12), "late_snapshot")]:
+                               (snapshot("2026-12-02", hour=12), "outside_sampling_window"),
+                               (snapshot("2026-12-02", hour=0, minute=5), "outside_sampling_window")]:
             with self.subTest(reason=reason):
                 rows = [snapshot("2026-12-01"), snapshot("2026-12-03", 500)]
                 if middle:
@@ -53,6 +61,28 @@ class SteamPlaytimeTests(unittest.TestCase):
                 result = self.summary(rows, appid=10)
                 self.assertEqual([day["status"] for day in result["days"]], [reason, reason])
                 self.assertIsNone(result["games"][0]["known_minutes"])
+
+    def test_sampling_window_follows_boundary_config_and_one_hour_archive_grace(self):
+        with patch.object(STEAM, "bound_hour", 4), patch.object(STEAM, "bound_minute", 15):
+            rows = [snapshot("2026-12-01", 100, hour=4, minute=10),
+                    snapshot("2026-12-02", 160, hour=5, minute=10)]
+            result = self.summary(rows, end="2026-12-01", appid=10)
+            self.assertEqual(result["day_boundary_time"], "04:10")
+            self.assertEqual(result["games"][0]["known_minutes"], 60)
+            rows[1]["observed_at"] += timedelta(seconds=1)
+            self.assertFalse(self.summary(rows, end="2026-12-01", appid=10)["complete"])
+
+    def test_query_before_first_batch_is_empty_but_database_failures_still_surface(self):
+        from psycopg.errors import UndefinedTable, OperationalError
+        from unittest.mock import MagicMock
+        connection = MagicMock()
+        cursor = connection.__enter__.return_value.cursor.return_value.__enter__.return_value
+        with patch.object(STORE.database, "_connect", return_value=connection):
+            cursor.execute.side_effect = UndefinedTable("not created yet")
+            self.assertEqual(STORE.read_snapshots("account", date(2026, 12, 1), date(2026, 12, 2)), [])
+            cursor.execute.side_effect = OperationalError("offline")
+            with self.assertRaises(OperationalError):
+                STORE.read_snapshots("account", date(2026, 12, 1), date(2026, 12, 2))
 
     def test_new_or_disappeared_games_and_counter_decrease_keep_unknown(self):
         rows = [snapshot("2026-12-01", games={"20": {"name": "Old", "minutes": 500}}),
@@ -108,7 +138,7 @@ class SteamPlaytimeTests(unittest.TestCase):
 
         with patch.object(STEAM, "steam_userlist", {"a": "one", "alias": "one", "b": "two"}), \
              patch.object(STEAM, "confs", {"Steam": {"api_key": "secret"}}), \
-             patch.object(STEAM, "_now", return_value=datetime(2026, 12, 1, 0, 5, tzinfo=STEAM.ZONE)), \
+             patch.object(STEAM, "_now", return_value=datetime(2026, 12, 1, 3, 25, tzinfo=STEAM.ZONE)), \
              patch.object(STORE, "ensure_schema"), \
              patch.object(STORE, "read_snapshots", side_effect=lambda account, start, end: [saved[account, start]]
                           if (account, start) in saved else []), \

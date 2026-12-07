@@ -1,10 +1,10 @@
-"""Daily Steam lifetime-counter observations and conservative calendar-day deltas."""
+"""Daily Steam lifetime-counter deltas aligned with the game archive batch."""
 
 from datetime import date, datetime, timedelta
 from threading import Lock
 from zoneinfo import ZoneInfo
 
-from glorybond.config.settings import confs, steam_userlist
+from glorybond.config.settings import bound_hour, bound_minute, confs, steam_userlist
 from glorybond.integrations import api
 from glorybond.storage import steam_playtime as store
 from glorybond.time import current_timestamp
@@ -17,8 +17,14 @@ def _now():
     return datetime.fromtimestamp(current_timestamp(), ZONE)
 
 
+def _scheduled_at(day):
+    """Use the same configured boundary-minus-five-minutes as dump_today."""
+    return datetime(day.year, day.month, day.day, bound_hour, bound_minute,
+                    tzinfo=ZONE) - timedelta(minutes=5)
+
+
 def collect_daily_snapshots(*, on_error=None):
-    """One attempt per bound account/date; startup fills only today's observation."""
+    """One attempt per bound account/date, called by the daily archive batch."""
     with _collection_lock:
         if not steam_userlist or not confs.get("Steam", {}).get("api_key"):
             return {"saved": 0, "skipped": 0, "failed": 0}
@@ -56,9 +62,9 @@ def _parse_range(start_date, end_date):
 
 
 def summarize_snapshots(rows, start, end, *, appid=None, offset=0, limit=20):
-    """Attribute adjacent midnight observations to the preceding calendar day.
+    """Attribute adjacent archive-batch observations to the interval's start date.
 
-    Late startup baselines, missing games, failed samples and counter rollbacks
+    Off-schedule observations, missing games, failed samples and counter rollbacks
     remain unknown. We do not interpolate outages or use first-seen lifetime as
     a day's playtime. Explicit observed times retain the approximation boundary.
     """
@@ -79,9 +85,10 @@ def summarize_snapshots(rows, start, end, *, appid=None, offset=0, limit=20):
             status = "missing_snapshot"
         elif before["status"] != "ok" or after["status"] != "ok":
             status = "unavailable_snapshot"
-        elif any(row["observed_at"].astimezone(ZONE).date() != row["snapshot_date"]
-                 or row["observed_at"].astimezone(ZONE).hour != 0 for row in (before, after)):
-            status = "late_snapshot"
+        elif any(not (_scheduled_at(row["snapshot_date"]) <= row["observed_at"]
+                      <= _scheduled_at(row["snapshot_date"]) + timedelta(hours=1))
+                 for row in (before, after)):
+            status = "outside_sampling_window"
         record = {"date": day.isoformat(), "status": status}
         for label, row in (("observed_from", before), ("observed_to", after)):
             record[label] = row["observed_at"].astimezone(ZONE).isoformat() if row else None
@@ -110,6 +117,7 @@ def summarize_snapshots(rows, start, end, *, appid=None, offset=0, limit=20):
     games = sorted(totals.values(), key=lambda row: (-(row["known_minutes"] or 0), row["appid"]))
     page = games[offset:offset + limit]
     return {"start_date": start.isoformat(), "end_date": end.isoformat(), "timezone": str(ZONE),
+            "day_boundary_time": _scheduled_at(start).strftime("%H:%M"),
             "method": "daily_lifetime_counter_difference", "estimated": True,
             "complete": bool(rows) and all(day["status"] == "ok" for day in days)
                         and all(game["complete"] for game in games),
@@ -119,8 +127,9 @@ def summarize_snapshots(rows, start, end, *, appid=None, offset=0, limit=20):
                                     for status in sorted({day["status"] for day in days})},
             "days": days[:31] if appid is not None else [],
             "next_daily_start_date": days[31]["date"] if appid is not None and len(days) > 31 else None,
-            "notes": "起止日期均包含；每日00:05采集，以次日减当日累计分钟估算当日时长。"
-                     "返回实际采样时间；首日、新游戏缺基线、漏采、隐私限制、晚采或累计值回退保持未知。"
+            "notes": "起止日期标签均包含；随王者每日导出批次采集，以次日减当日累计分钟计算采样区间时长。"
+                     "日期D表示D日day_boundary_time至次日同一时刻附近的采样区间，并非零点自然日。"
+                     "返回实际采样时间；首日、新游戏缺基线、漏采、隐私限制、采样时段外或累计值回退保持未知。"
                      "known_minutes仅合计可计算的天，不代表缺失日期为零；不能回填采集前历史。"
                      "未在快照出现的游戏无法列出。指定appid可查看该游戏逐日分钟及缺失原因；"
                      "每日明细每次最多31天，可将start_date设为next_daily_start_date续读，总计仍覆盖请求的整个范围。"}

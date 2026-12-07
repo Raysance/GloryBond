@@ -4,22 +4,17 @@ import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from tools.debugger import import_project_module
 
 
 class SteamScheduleTests(unittest.IsolatedAsyncioTestCase):
-    async def test_daily_and_startup_share_collection_with_partial_error_reporting(self):
+    async def test_only_archive_batch_calls_collection_with_partial_error_reporting(self):
         facade = import_project_module("glorybond.features.facade")
         source = ast.parse(Path("src/glorybond/apps/qq/scheduler.py").read_text())
         node = next(n for n in source.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "steam_daily_snapshots")
-        cron = next(d for d in node.decorator_list if isinstance(d, ast.Call))
-        options = {kw.arg: ast.literal_eval(kw.value) for kw in cron.keywords}
-        self.assertEqual((options["hour"], options["minute"], options["timezone"]), (0, 5, "Asia/Shanghai"))
-        self.assertEqual(options["max_instances"], 1)
-        self.assertTrue(any(isinstance(d, ast.Attribute) and d.attr == "on_startup" for d in node.decorator_list))
-        node.decorator_list = []
+        self.assertEqual(node.decorator_list, [])
         scope = {"asyncio": asyncio, "report_exception": Mock(), "log_message": Mock()}
         exec(compile(ast.Module(body=[node], type_ignores=[]), "steam_schedule", "exec"), scope)
         error = RuntimeError("Steam unavailable")
@@ -32,6 +27,39 @@ class SteamScheduleTests(unittest.IsolatedAsyncioTestCase):
             await scope["steam_daily_snapshots"]()
         scope["report_exception"].assert_called_once_with(error, operation="Steam 每日时长采集", partial=True)
         self.assertIn("'saved': 1", scope["log_message"].call_args.args[0])
+
+    async def test_archive_and_steam_both_finish_when_either_fails(self):
+        for failing in ("archive", "steam", None):
+            with self.subTest(failing=failing):
+                source = ast.parse(Path("src/glorybond/apps/qq/scheduler.py").read_text())
+                node = next(n for n in source.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "dump_today")
+                cron = node.decorator_list[0]
+                options = {kw.arg: eval(compile(ast.Expression(kw.value), "cron", "eval"),
+                                       {"bound_hour": 3, "bound_minute": 30}) for kw in cron.keywords}
+                self.assertEqual((options["hour"], options["minute"]), (3, 25))
+                node.decorator_list = []
+                finished = []
+
+                async def collect():
+                    await asyncio.sleep(0)
+                    finished.append("steam")
+                    if failing == "steam":
+                        raise RuntimeError("steam failed")
+
+                def archive():
+                    finished.append("archive")
+                    if failing == "archive":
+                        raise RuntimeError("archive failed")
+
+                scope = {"asyncio": asyncio, "_dump_today_impl": archive,
+                         "steam_daily_snapshots": AsyncMock(side_effect=collect)}
+                exec(compile(ast.Module(body=[node], type_ignores=[]), "batch", "exec"), scope)
+                if failing:
+                    with self.assertRaisesRegex(RuntimeError, failing + " failed"):
+                        await scope["dump_today"]()
+                else:
+                    await scope["dump_today"]()
+                self.assertEqual(set(finished), {"archive", "steam"})
 
 
 class ArchiveErrorsTests(unittest.TestCase):

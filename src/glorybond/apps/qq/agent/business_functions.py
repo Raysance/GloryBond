@@ -94,6 +94,7 @@ def build_hok_function_catalog(functions, *, player_keys, player_aliases=None, s
     add("recentgames_process", "查询玩家最近两周的王者和Steam游戏时长", "activity", {"realname": player_field})
     steam_player_type = Literal[tuple(sorted(set(steam_player_keys)))] if steam_player_keys else str
     add("steam_playtime_process", "查询Steam每日快照差分统计：指定日期范围start_date到end_date（北京时间，含首尾）各游戏时长。"
+        "日期表示当日王者导出批次至次日同批次的采样区间，非零点自然日；结果含day_boundary_time及实际采样时间。"
         "最多366天，不能查今天或未来；仅有开始采集后的记录，缺基线或漏采不算零。"
         "分页遍历所有游戏；指定appid可看逐日明细及缺失原因", "activity",
         {"realname": (steam_player_type, Field(description="已登记Steam账号的player_key，可通过参考目录查询")),

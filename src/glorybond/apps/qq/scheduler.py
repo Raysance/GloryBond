@@ -41,10 +41,6 @@ async def _initialize_business_cache():
     await asyncio.to_thread(_initialize_business_cache_impl)
 
 
-@nonebot.get_driver().on_startup
-@scheduler.scheduled_job("cron", hour=0, minute=5, second=0, timezone="Asia/Shanghai",
-                         id="steam_daily_snapshots", max_instances=1, coalesce=True,
-                         misfire_grace_time=1800)
 async def steam_daily_snapshots():
     from glorybond.features.facade import collect_steam_daily_snapshots
 
@@ -142,7 +138,12 @@ def load_yesterday(imple_type=0):
     id="dump_today",
 )
 async def dump_today():
-    return _dump_today_impl()
+    results = await asyncio.gather(asyncio.to_thread(_dump_today_impl), steam_daily_snapshots(),
+                                   return_exceptions=True)
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result
+    return results[0]
 # @scheduler.scheduled_job("cron", hour=bound_hour, minute=bound_minute+5, second=00, id="dump_today_dupli")
 # async def dump_today_dupli():
 #     return _dump_today_impl()
