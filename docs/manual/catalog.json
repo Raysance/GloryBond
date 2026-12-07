@@ -1883,7 +1883,7 @@
       "id": "metrics_game_time",
       "parent": "metrics",
       "title": "游戏时长的范围与单位",
-      "summary": "个人时长与时长排行的统计范围、单位及数据来源；王者计入所有已收录模式，包括共鸣之战、匹配及其他娱乐模式。",
+      "summary": "个人时长与时长排行的统计范围、单位及数据来源；王者计入所有已收录模式，包括共鸣之战、匹配及其他娱乐模式。Steam支持每日累计快照差分及自定义日期范围，明确基线、缺档与估算口径。",
       "keywords": [
         "时长",
         "两周",
@@ -1891,7 +1891,11 @@
         "小时",
         "共鸣之战",
         "娱乐模式",
-        "统计范围"
+        "统计范围",
+        "每日时长",
+        "日期范围",
+        "差分",
+        "快照"
       ],
       "code": [
         {
@@ -1901,6 +1905,14 @@
         {
           "path": "src/glorybond/features/game/game_activity.py",
           "symbol": "gametime_rank_process"
+        },
+        {
+          "path": "src/glorybond/features/game/steam_playtime.py",
+          "symbol": "steam_playtime_process"
+        },
+        {
+          "path": "src/glorybond/features/game/steam_playtime.py",
+          "symbol": "collect_daily_snapshots"
         }
       ],
       "document": {

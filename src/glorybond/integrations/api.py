@@ -8,7 +8,7 @@ signing, response-normalization, retry, and timeout details live in
 from glorybond.integrations.ai import ai_api, ai_function, aliyun_web_search, deepseek_web_search, apimart_images_generate, ark_api, ark_images_generate
 from glorybond.integrations.bilibili import BilibiliEsportsAPI, BilibiliVideoAPI, bilibili_esports_get_bytes, bilibili_esports_get_json, bilibili_get_user_card, bilibili_search_users, bilibili_search_videos_by_exact_author, bilibili_search_videos_by_mid
 from glorybond.integrations.bili_media import BiliVideoError, download_bili_video, resolve_video_reference
-from glorybond.integrations.steam import steam_api_recent_games, steam_api_user_status
+from glorybond.integrations.steam import steam_api_owned_games, steam_api_recent_games, steam_api_user_status
 from glorybond.integrations.service_health import service_health_http
 from glorybond.integrations.qq_profiles import qq_avatar_bytes
 from glorybond.integrations.aihot import aihot_latest_daily
@@ -38,6 +38,7 @@ __all__ = [
     "bilibili_search_videos_by_exact_author",
     "bilibili_search_videos_by_mid",
     "steam_api_recent_games",
+    "steam_api_owned_games",
     "steam_api_user_status",
     "qq_avatar_bytes",
     "tianyuanzhiyi_hero_avatars_api",

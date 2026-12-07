@@ -19,7 +19,7 @@ def _image_text(value):
     return FunctionOutput(text=value[1] or "", images=[value[0]] if value[0] else [])
 
 
-def build_hok_function_catalog(functions, *, player_keys, player_aliases=None, policy=None):
+def build_hok_function_catalog(functions, *, player_keys, player_aliases=None, steam_player_keys=(), policy=None):
     """functions is a trusted application namespace, never a model argument."""
     policy = dict(policy or {})
     player_aliases = player_aliases or {}
@@ -92,6 +92,17 @@ def build_hok_function_catalog(functions, *, player_keys, player_aliases=None, p
     add("gradeanalyze_process", "生成玩家评分和星数趋势图与分析", "visuals", {"realname": player_field}, project=_image_text)
     add("watchbattle_process", "获取玩家当前对局观战截图与说明", "visuals", {"realname": player_field}, project=_image_text)
     add("recentgames_process", "查询玩家最近两周的王者和Steam游戏时长", "activity", {"realname": player_field})
+    steam_player_type = Literal[tuple(sorted(set(steam_player_keys)))] if steam_player_keys else str
+    add("steam_playtime_process", "查询Steam每日快照差分统计：指定日期范围start_date到end_date（北京时间，含首尾）各游戏时长。"
+        "最多366天，不能查今天或未来；仅有开始采集后的记录，缺基线或漏采不算零。"
+        "分页遍历所有游戏；指定appid可看逐日明细及缺失原因", "activity",
+        {"realname": (steam_player_type, Field(description="已登记Steam账号的player_key，可通过参考目录查询")),
+         "start_date": (str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")),
+         "end_date": (str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")),
+         "appid": (int | None, Field(default=None, gt=0, strict=True)),
+         "offset": (int, Field(default=0, ge=0, strict=True)),
+         "limit": (int, Field(default=20, ge=1, le=20, strict=True))},
+        project=lambda value: FunctionOutput(data=value))
     add("gametime_rank_process", "生成游戏时长排行图片；Steam来源固定近两周，王者使用days", "activity",
         {"days": (int, Field(default=14, ge=1, le=366, strict=True))}, project=_text_image)
     add("representative_battle_query_impl", "查询指定日期的代表局文字、图片及点评；支持今天、昨天或具体日期", "battles",

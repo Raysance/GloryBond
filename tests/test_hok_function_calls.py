@@ -282,6 +282,29 @@ class FunctionTests(unittest.IsolatedAsyncioTestCase):
 
 
 class BindingsTests(unittest.IsolatedAsyncioTestCase):
+    async def test_steam_range_tool_supports_steam_only_players_and_reuses_authorization(self):
+        class Functions(dict):
+            def __missing__(self, name):
+                self[name] = Mock(return_value={"complete": False, "games": []})
+                return self[name]
+        functions = Functions()
+        catalog = build_hok_function_catalog(functions, player_keys=("player",), steam_player_keys=("steam_only",))
+        name = "steam_playtime_process"
+        args = {"realname": "steam_only", "start_date": "2026-12-01", "end_date": "2026-12-02"}
+        ctx = context()
+        self.assertEqual(catalog.search(SearchFunctionsArgs(query="Steam 日期"), ctx)["functions"][0]["name"], name)
+        self.assertEqual((await catalog.call(name, args, ctx)).code, "FUNCTION_NOT_DESCRIBED")
+        catalog.describe(name, ctx)
+        self.assertEqual((await catalog.call(name, {**args, "realname": "invented"}, ctx)).code, "INVALID_ARGUMENTS")
+        self.assertEqual((await catalog.call(name, {**args, "steam_id": "forged"}, ctx)).code, "INVALID_ARGUMENTS")
+        self.assertEqual((await catalog.call(name, args, context(scopes=()))).code, "FUNCTION_UNAVAILABLE")
+        functions[name].assert_not_called()
+        result = await catalog.call(name, args, ctx)
+        self.assertTrue(result.ok)
+        self.assertFalse(result.data["data"]["complete"])
+        await catalog.call(name, args, ctx)
+        functions[name].assert_called_once_with(**args, appid=None, offset=0, limit=20)
+
     async def test_default_catalog_uses_safe_shapes_and_self_identity(self):
         class Functions(dict):
             def __missing__(self, name):
@@ -290,7 +313,7 @@ class BindingsTests(unittest.IsolatedAsyncioTestCase):
         functions = Functions()
         functions["extract_name"] = lambda name: "player" if name == "有效别名" else None
         catalog = build_hok_function_catalog(functions, player_keys=("player",), player_aliases={"player": ["有效别名"]})
-        self.assertEqual(len(catalog.functions), 16)
+        self.assertEqual(len(catalog.functions), 17)
         self.assertNotIn("recent_power_process", catalog.functions)
         self.assertNotIn("power_rank_process", catalog.functions)
         ctx = context()

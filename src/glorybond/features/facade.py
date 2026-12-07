@@ -1272,6 +1272,7 @@ async def agent_runtime_start():
                              generated_image_reader=agent_read_generated_image,
                              private_message_sender=agent_send_group_member_private_message,
                              business_functions=build_hok_function_catalog(globals(), player_keys=tuple(userlist), player_aliases=nameref,
+                                 steam_player_keys=tuple(steam_userlist),
                                  policy=config.get("business_functions")),
                              business_image_loader=load_business_image, webpage_proxy_url=clash_proxy_url,
                              automation_operation=agent_automation_operation,
@@ -1759,6 +1760,16 @@ from glorybond.features.game import game_activity as _game_activity_business
 
 def recentgames_process(realname):
     return _game_activity_business.recentgames_process(realname)
+
+
+def collect_steam_daily_snapshots(*, on_error=None):
+    from glorybond.features.game.steam_playtime import collect_daily_snapshots
+    return collect_daily_snapshots(on_error=on_error)
+
+
+def steam_playtime_process(realname, start_date, end_date, appid=None, offset=0, limit=20):
+    from glorybond.features.game.steam_playtime import steam_playtime_process as impl
+    return impl(realname, start_date, end_date, appid=appid, offset=offset, limit=limit)
 
 
 def gametime_rank_process(days=14):

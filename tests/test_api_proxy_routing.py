@@ -85,6 +85,12 @@ class ClashProxyRoutingTests(unittest.TestCase):
         for call in self.calls:
             self.assert_clash_call(call)
 
+    def test_steam_daily_library_uses_same_explicit_proxy(self):
+        self.responses.append(FakeResponse({"response": {"game_count": 0}}))
+        self.assertEqual(STEAM.steam_api_owned_games("key", "steam-1"), {})
+        self.assert_clash_call(self.calls[0])
+        self.assertEqual(self.calls[0]["kwargs"]["params"]["include_played_free_games"], 1)
+
     def test_apimart_submit_and_poll_use_clash(self):
         self.responses.extend([
             FakeResponse({"code": 200, "data": [{"task_id": "task-1"}]}),

@@ -2,6 +2,33 @@
 
 from glorybond.integrations.proxy import clash_request
 
+
+def steam_api_owned_games(api_key, steam_id):
+    """Read visible lifetime counters, including played free games; never infer zero."""
+    try:
+        response = clash_request("GET",
+            "https://api.steampowered.com/IPlayerService/GetOwnedGames/v0001/",
+            params={"key": api_key, "steamid": steam_id, "include_appinfo": 1,
+                    "include_played_free_games": 1, "format": "json"}, timeout=20)
+        response.raise_for_status()
+        payload = response.json().get("response", {})
+        count = payload.get("game_count")
+        games = payload.get("games", [] if count == 0 else None)
+        if type(count) is not int or count < 0 or not isinstance(games, list) or len(games) != count:
+            raise ValueError("incomplete library")
+        normalized = {}
+        for game in games:
+            appid, minutes = game.get("appid"), game.get("playtime_forever")
+            if (type(appid) is not int or appid <= 0 or type(minutes) is not int or minutes < 0
+                    or str(appid) in normalized):
+                raise ValueError("invalid lifetime counter")
+            normalized[str(appid)] = {"name": str(game.get("name") or appid), "minutes": minutes}
+        return normalized
+    except Exception:
+        # Transport errors can include the key-bearing request URL.
+        raise RuntimeError("Steam 游戏库或累计时长不可读取，请检查可见性、凭据及代理连接") from None
+
+
 def steam_api_user_status(api_key, steam_id):
     url = "https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/"
     params = {

@@ -1,5 +1,7 @@
 # PostgreSQL history store
 
+`steam_playtime.sql` defines immutable Steam daily observations, keyed by Steam account and Beijing date. The QQ daily collector initializes this idempotent schema through the existing business connection and records visible lifetime counters or an unavailable observation. No raw errors or API credentials are stored. Reads use parameterized storage methods and project only per-game deltas through the existing authorized business catalog; the model SQL role receives no grant on this table. Startup only samples the current date when absent; it cannot backfill past counters. Backups should include this table alongside the other `hok` business data.
+
 `schema.sql` defines the structured query store for HOK game history, the private `hok.group_chat_messages` archive, and the request-scoped `hok.chat_history_messages` security-barrier view. The original game JSON archives were used as a read-only migration source and may be removed after a complete payload verification and database backup. The model SQL reader never receives a direct grant on the private archive or its payload; it can query only the scoped view after the application binds the trusted current group, or all saved groups for verified administrator private chat.
 
 The chat agent uses a separate least-privileged reader created by `chat_readonly.sql`. See [chat tools and runtime setup](CHAT_AGENT.md) for model-generated SQL, plotting, memory and web search.

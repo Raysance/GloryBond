@@ -41,6 +41,21 @@ async def _initialize_business_cache():
     await asyncio.to_thread(_initialize_business_cache_impl)
 
 
+@nonebot.get_driver().on_startup
+@scheduler.scheduled_job("cron", hour=0, minute=5, second=0, timezone="Asia/Shanghai",
+                         id="steam_daily_snapshots", max_instances=1, coalesce=True,
+                         misfire_grace_time=1800)
+async def steam_daily_snapshots():
+    from glorybond.features.facade import collect_steam_daily_snapshots
+
+    try:
+        result = await asyncio.to_thread(collect_steam_daily_snapshots,
+            on_error=lambda error: report_exception(error, operation="Steam 每日时长采集", partial=True))
+        log_message("STEAM_DAILY_SNAPSHOTS: " + str(result))
+    except Exception as error:
+        report_exception(error, operation="Steam 每日时长采集")
+
+
 def _initialize_business_cache_impl():
     """An unavailable legacy API must not unregister the whole QQ plugin."""
     loaders = (
