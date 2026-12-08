@@ -45,6 +45,8 @@ For the QQ AI Camp player status function, run `local_debugger/.venv/bin/python 
 
 ## Camp SDK integration
 
+For daily Camp battle-analysis archiving, run `local_debugger/.venv/bin/python -m unittest tests.test_battle_analysis_archive tests.test_camp_sdk_boundary tests.test_scheduler_errors tests.test_battle_list_pagination tests.test_player_client_integration tests.test_steam_playtime`. These offline checks cover batch-only collection, shared client and correct player identity, duplicate/empty reports, database locks, partial failures and preservation of the existing exports. The first scheduled batch initializes `storage/sql/battle_analysis.sql`; deployment may initialize this idempotent schema without making any Camp request. No automatic history backfill is part of this change.
+
 Camp protocol code is owned by the private `hok-camp-client` package. Bot/Web call its named public methods through `src/glorybond/integrations/camp.py`; the application supplies only the private SDK session-file path and retains authorization, artifact storage, business transformations and presentation. No public application source contains a copy of the Camp crypto or request builders. See [Camp SDK contracts](camp-sdk.md).
 
 Camp CI has one Python 3.13 test job with the video extra, repository checks and a build check, each run once. SDK delivery uses repository commits and the application's fixed gitlink; routine updates do not create GitHub Releases or upload distribution attachments.

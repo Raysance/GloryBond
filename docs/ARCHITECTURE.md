@@ -29,6 +29,8 @@ src/glorybond/
 
 `agent` 与 `accounts` 不依赖 NoneBot 启动。真正注册机器人事件和定时任务的入口是 `glorybond.apps.qq.plugin`，导入包目录本身不会启动机器人。Web 模板继续使用已有 HTML/CSS/JS，不引入前端构建系统。现有业务门面继续保留稳定调用接口，避免在移动目录时同时改变业务规则。
 
+凌晨战绩导出在保存当天汇总后，经 `features/facade.py` 调用 `features/game/battle_analysis.py`，只为该批已有详情的5v5对局采集营地完整回顾。协议仍由 `integrations/camp.py` 的共享 SDK 实例管理；`storage/battle_analysis.py` 与 `storage/sql/battle_analysis.sql` 负责逐局事务锁、去重及完整 JSONB 保存。新表不进入模型SQL目录或公开文件目录；不改变普通战绩查询、Steam批次和Web页面。
+
 QQ 异常统一在 `apps/qq/errors.py` 组装诊断，事件入口绑定会话目标，业务层通过回调交付部分失败，消息出口发送原生合并记录并阻止诊断递归及自动化触发。后台错误钩子由 `scheduler.py` 注册，详情见[错误报告](ERROR_REPORTING.md)。
 
 B站与 X 定时订阅的连续失败通知由 `apps/qq/interval_jobs.py` 管理，检查与异步投递分别计数。调度上下文将任务来源绑定到消息队列，投递按实际 QQ 回执确认；`storage/notification_state.py` 用 Redis 原子保存失败次数和本次连续故障是否已通知。

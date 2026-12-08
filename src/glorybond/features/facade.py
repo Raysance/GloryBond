@@ -1767,6 +1767,11 @@ def collect_steam_daily_snapshots(*, on_error=None):
     return collect_daily_snapshots(on_error=on_error)
 
 
+def collect_battle_analyses(gameinfo, snapshot_date, *, on_error=None):
+    from glorybond.features.game.battle_analysis import collect_daily_analyses
+    return collect_daily_analyses(gameinfo, snapshot_date, on_error=on_error)
+
+
 def steam_playtime_process(realname, start_date, end_date, appid=None, offset=0, limit=20):
     from glorybond.features.game.steam_playtime import steam_playtime_process as impl
     return impl(realname, start_date, end_date, appid=appid, offset=offset, limit=limit)

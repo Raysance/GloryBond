@@ -1,6 +1,6 @@
 # 营地 SDK 接入
 
-营地能力使用私有 `hok-camp-client` 0.10.0，具体提交以gitlink和RELEASE.md为准。SDK独立提供登录、状态、营地好友列表与申请、业务查询、对局走势与完整回顾、直播地址及视频帧接口，不依赖本项目或Android。
+营地能力使用私有 `hok-camp-client` 0.10.1，具体提交以gitlink和RELEASE.md为准。SDK独立提供登录、状态、营地好友列表与申请、业务查询、对局走势与完整回顾、直播地址及视频帧接口，不依赖本项目或Android。
 
 项目与 SDK 使用同一 Python 3.13 运行版本。SDK CI 只运行一个含 video 扩展的测试任务，仓库检查和构建各执行一次；日常通过仓库提交与固定 gitlink 更新，不创建额外 GitHub Release。
 
@@ -62,7 +62,25 @@ SDK 新增 `get_battle_winning_trend`、`get_battle_replay` 和 `get_battle_anal
 
 前两项参数与 `get_battle_detail` 相同；完整回顾使用详情 `head.playerId`，不能改用角色 ID 或营地用户 ID。字段与时间单位以私有 SDK 的 [README](https://github.com/Raysance/hok-camp-client#对局走势与完整回顾) 和维护文档为准。SDK 负责协议，宿主接入时仍须经过共享客户端和原有授权，再处理保存及展示。
 
-这次同步依赖仅提供接口能力，现有 Bot/Web 不自动获取这些新资料，也未新增回放页面。新增协议已用 APK/官方公开脚本静态核对及合成数据离线验证，未进行真实对局请求；对局覆盖、隐私和保留期以服务端结果为准。
+完整回顾已通过一次用户授权的真实对局读取确认可用；不代表所有模式、历史对局或账号均可获取。凌晨 `dump_today` 在原有战绩导出后，经 `features/game/battle_analysis.py` 获取当批已保存详情的5v5回顾，完整保存到 `hok.battle_analyses.payload`（JSONB）。独立胜率与经济/经验走势接口不随此批次调用，也未新增回放页面。
+
+`storage/battle_analysis.py` 通过 `storage/sql/battle_analysis.sql` 幂等初始化表，使用 `game_seq` 主键和事务 advisory lock 避免并发重复。只使用归档详情 `head.playerId` 及该局 `Params`，不另查个人资料或重复下载详情；客户端独有负ID、缺失详情及非5v5跳过。标准5v5模式允许详情缺少部分参赛者，其他模式仅在双方各5人的详情中采集。每局成功原样保存一次；空对象/数组也保留，标记 `empty`，不能当成完整回放。`ok` 仅表示非空业务响应，不保证位置或事件齐全。请求和写入异常均不写成功记录、不在同批重试；其他对局继续，统一回调报告失败。失败没有自动历史补采，若需补采须另行明确安排。首次上线不扫描已存历史，也不立即请求营地。
+
+归档包含业务日 `snapshot_date`、实际获取时间 `captured_at`、请求所用玩家/区服标识及完整 `payload`。这些标识和响应仅进入私有数据库，模型SQL账号未获新表权限。时间、坐标、阵营和未知字段均保留源值；不删空项、不去重事件、不压缩采样。数据库备份应包含新表。
+
+| JSONB 字段 | 信息与用途 | 读取边界 |
+| --- | --- | --- |
+| `matchInfo`、`playBaseInfoArr` | 玩家、英雄、阵营及局内对象关联，支撑地图标记和事件归属 | 多种ID不可混用；昵称可能为空 |
+| `reportData.playerPosInfo` | 每秒位置、复活位置与时间，支撑地图轨迹 | 坐标为游戏地图坐标，插值不是真实采样 |
+| `playBaseInfoArr[].deathPosArr` | 死亡时间及位置 | 时间为秒 |
+| `keyEventArr[].battle`、`battleDetail` | 团战区间、参战与击杀关系；团战伤害、承伤、治疗、控制和起止血量 | 事件时间可能为毫秒；统计值不是逐次结算记录 |
+| `keyEventArr[].dtData`、`extendEventArr` | 龙塔、野怪等目标事件与参与者 | 不同数组可能共享目标详情，其他元数据仍须保留 |
+| `camp1GoldArr/camp2GoldArr`、`ecoDistance` | 双方每30秒经济及差值 | 首点对应30秒，不提供每名玩家的经济时间线 |
+| `camp1Gold/camp2Gold`、`winCamp` | 终局团队经济和胜方 | 阵营以服务端映射为准 |
+| `reportData.skillUsedInfo/skillConfList` | 可用的技能事件与配置 | 玩家槽位存在不代表有技能记录，不能当完整技能日志 |
+| `reportData.emeryInfo` | 兵线相关原始资料 | 字段未完整解析，保留原数组 |
+| `equipEvent`、`highLightArr`、建议字段 | 可用的装备、高光和建议 | 空列表不补造内容 |
+| `newGameReport`、`validNum` 等标志 | 判断服务端提供的报告形态 | 标志不能替代具体字段的完整性检查 |
 
 ## 营地好友列表与申请
 

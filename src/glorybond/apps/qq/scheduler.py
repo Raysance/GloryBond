@@ -150,7 +150,7 @@ async def dump_today():
 
 def _dump_today_impl():
     from glorybond.time import time_sul
-    from glorybond.features.facade import wzry_data
+    from glorybond.features.facade import wzry_data, collect_battle_analyses
     from glorybond.storage.files import daily_history_path, personal_history_path, writerl
 
     dump_date=time_sul().strftime("%Y-%m-%d")
@@ -188,6 +188,12 @@ def _dump_today_impl():
     filename = daily_history_path(dump_date)
     writerl(filename,gameinfo)
     log_message("DUMPEND "+dump_date+".json")
+    try:
+        result = collect_battle_analyses(gameinfo, dump_date,
+            on_error=lambda error: report_exception(error, operation="每日对局回顾归档", partial=True))
+        log_message("BATTLE_ANALYSIS_ARCHIVE: " + str(result))
+    except Exception as error:
+        report_exception(error, operation="每日对局回顾归档", partial=True)
     return
 
 @scheduler.scheduled_job(

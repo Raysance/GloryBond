@@ -1174,6 +1174,28 @@
       ]
     },
     {
+      "id": "games_battle_analysis_archive",
+      "title": "凌晨对局回顾归档",
+      "parent": "games",
+      "summary": "每日战绩导出后，为当批已有详情的5v5对局保存完整营地回顾JSONB，按局去重，保留空值与未知字段；无历史补采、网页回放或AI查询入口。",
+      "keywords": ["整局回顾", "复盘", "凌晨导出", "位置轨迹", "battle-analysis"],
+      "tools": [],
+      "document": {
+        "path": "docs/manual/chapters/games.md",
+        "heading": "凌晨对局回顾归档"
+      },
+      "code": [
+        {
+          "path": "src/glorybond/features/game/battle_analysis.py",
+          "symbol": "collect_daily_analyses"
+        },
+        {
+          "path": "src/glorybond/storage/battle_analysis.py",
+          "symbol": "pending_analysis"
+        }
+      ]
+    },
+    {
       "id": "games_4",
       "title": "按条件查对局",
       "parent": "games",

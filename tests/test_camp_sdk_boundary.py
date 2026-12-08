@@ -50,6 +50,16 @@ class CampBoundaryTests(unittest.TestCase):
         self.client.close.assert_called_once()
         self.assertIsNone(camp._client)
 
+    def test_analysis_reuses_regular_query_client_and_detail_player_id(self):
+        camp.query("/private/camp.json", "btlist", userid=1001, roleid=42)
+        payload = {"reportData": {"unknown": None}, "newGameReport": 0}
+        self.client.get_battle_analysis.return_value = payload
+        self.assertIs(camp.get_battle_analysis("/private/camp.json", player_id="detail-player",
+            game_seq="00099", game_server_id=7, relay_server_id="relay"), payload)
+        self.factory.assert_called_once()
+        self.client.reload_session.assert_called_once_with()
+        self.client.get_battle_analysis.assert_called_once_with("detail-player", "00099", 7, "relay")
+
     def test_wire_protocols_and_crypto_have_no_host_copies(self):
         root = Path(__file__).resolve().parents[1]
         for name in ("src/glorybond/integrations/wzry.py", "src/glorybond/apps/web/utils.py", "src/glorybond/integrations/camp.py"):

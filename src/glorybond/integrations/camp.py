@@ -71,6 +71,13 @@ def query(state_file, reqtype, userid=-1, roleid=0, gameseq=-1, gameSvrId=-1,
                 raise ValueError(f"unsupported wzry reqtype: {reqtype}")
 
 
+def get_battle_analysis(state_file, *, player_id, game_seq, game_server_id, relay_server_id):
+    """Use the same paced SDK instance; player_id comes from this match's detail."""
+    with _lock:
+        return _get_client(state_file).get_battle_analysis(
+            player_id, game_seq, game_server_id, relay_server_id)
+
+
 def capture_watch_frame(state_file, userid, roleid, *, wait_timeout=60, on_battle_info=None):
     """Read the SDK's advancing watch session without exposing its media URL."""
     if not _watch_lock.acquire(blocking=False):
