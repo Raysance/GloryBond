@@ -223,7 +223,7 @@ class RemoteBridge:
             self.process.stdin.write(request)
             await self.process.stdin.drain()
             timeout = IMAGE_RPC_TIMEOUT_SECONDS if op == "image" else self.response_timeout
-            if op == "analyze":
+            if op in {"analyze", "create_battle_list"}:
                 timeout = max(timeout, SQL_RPC_TIMEOUT_SECONDS)
             line = await asyncio.wait_for(self.process.stdout.readline(), timeout)
             if not line:

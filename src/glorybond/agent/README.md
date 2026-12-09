@@ -132,7 +132,7 @@ QQ原生媒体保留平台的 `file_size`，并参与附件键计算。只有可
 服务器实际数据源是 PostgreSQL 和 Redis，并非 MySQL。SQL 使用运行服务的 `hok_chat_reader` 账号、只读事务和 AST 白名单；整批 SQL 校验通过后才连接数据库。群聊通过受作用域约束的安全视图读取。
 
 游戏统计通过 `scope` 在对局、装备、阵容关系聚合前统一模式与时间，默认正式5v5及自然时间。
-自然日/周/月使用实际开局秒值，只有明确业务日才使用 `snapshot_date`；查询还受可信入口时间上界约束。
+归档的 `game_time_epoch` 与 `game_time_label` 保留来源结束时间；语义层新增 `game_start_time_epoch`，由结束秒值减有效对局时长得到，时长缺失或无效时保持 NULL。自然日/周/月筛选与底蕴活动间隔统一使用开局时间，可信入口 `as_of` 仍按结束时间限制可读战绩；既有列表卡片保持结束时间显示并明确标注。只有明确业务日才使用 `snapshot_date`。
 成功结果提供返回行的十进制数值列合计与截断标记，不能把ID、均分或比率之和作为业务总量。
 参考匹配显式区分精确、候选、歧义和未匹配；业务函数检索无结果不代表SQL数据不可查。
 本人直接历史保留完整交付文本，同时标注旧助手结论未附原始依据，避免把旧错误当成本轮证据。
@@ -252,3 +252,13 @@ background_tokens=3000、reference_tokens=1200、memory_tokens=500；这些是�
 后续追问保留该引用轮次的原文、图片与完整答案。省略的本人历史通过chat_history类别的
 read_direct_history按需读取，该工具无用户/会话选择参数，只使用可信请求绑定的当前会话，
 不会授予其他用户或群聊读取权限。新有时间记录受本轮时间边界约束，旧未知时间明确标记。
+
+## 战绩列表与局内复盘
+
+共享game_data目录保留 `create_battle_list(query, scope, title)`，复用SQL筛选生成既有 `/query` 页面。`read_battle_analysis(game_seq)` 已暂停：共享工具注册、模型目录和worker RPC均撤下，旧对话的披露记录也不能调用。存储与离线投影保留，正常采集不变；恢复聊天能力需重新明确启用。参数与范围见[数据查询边界](../storage/sql/CHAT_AGENT.md)，用户示例见[AI聊天](../../../docs/manual/chapters/chat.md)。
+
+局内复盘工具暂停不改动其他聊天能力的生成预算。QQ和本地聊天的 `max_tokens` 当前均为32768，缺省值共用 `provider.DEFAULT_CHAT_MAX_TOKENS`；显式配置仍优先。思考与答案共用输出额度，4096及16384在六局比较实测中曾被思考耗尽，32768已完成同类调用；不按问题动态扩充预算。协议适配器识别 `finish_reason=length`，以 `ModelOutputLimit` 报告真实限制并保留异常上的已报告用量，不执行该批工具或把残缺答案写入成功历史，也不自动重试或切换供应商。运行用量仍只汇总已有事件，失败轮次未持久化的用量不能当作零费用。
+
+DeepSeek V4/Flash的 `reasoning_effort` 由模型服务配置沿既有配置投影透传，支持low/high/max，官方兼容medium为high；仅思考模式发送，指定/强制工具和非DeepSeek协议继续使用各自参数。强度与max_tokens分别控制思考投入与硬上限，不使用问题特例。[官方参数说明](https://api-docs.deepseek.com/zh-cn/api/create-chat-completion/)中length也可能表示上下文长度限制；只有已报告completion_tokens达到max_tokens时才归因为单轮额度耗尽。aborted、content_filter和资源中断的部分输出同样不作为成功结果。
+
+共享表达规则按证据约束判断：直接记录、计算结果与推断分别表述，严格沿用字段定义和事件类型。问题中的评价不视为事实前提，局部名单和零统计不证明行为未发生；未记录的过程、现场条件和原因保持未知。不增加特定问题分支或输出关键词修补。

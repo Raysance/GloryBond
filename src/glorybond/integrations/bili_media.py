@@ -16,7 +16,7 @@ import requests
 class BiliVideoError(RuntimeError):
     MESSAGES = {
         "invalid": "未识别到有效的 B站视频地址。",
-        "unavailable": "B站视频暂时无法下载，可能已失效、受访问限制或接口暂时不可用。",
+        "unavailable": "B站视频下载失败。",
         "timeout": "B站视频下载超时，请稍后再试。",
         "size": "B站视频超过下载或发送大小上限。",
         "busy": "B站视频下载繁忙，请稍后再试。",

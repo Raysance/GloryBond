@@ -13,7 +13,7 @@ class XWebTransaction(ClientTransaction):
         self.assets = None
         response = await session.get("https://x.com/home", headers=headers)
         if response.status_code != 200:
-            raise XWebError(f"X 网页首页初始化失败（HTTP {response.status_code}），请检查登录会话；本次保留游标")
+            raise XWebError(f"X 网页首页初始化失败（HTTP {response.status_code}），本次保留游标")
         self.home_page_response = BeautifulSoup(response.content, "html.parser")
         entry = re.search(r'''\bentryHref\s*=\s*["'](https://abs\.twimg\.com/[^"']+)["']''', str(self.home_page_response))
         if entry:

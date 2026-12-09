@@ -110,7 +110,7 @@ def game_scope_column_usage(scope, tables):
         return {}
     return {f"{name}.snapshot_date": {
         "allow_predicate": False, "allow_grouping": False, "allow_ordering": False,
-        "rule": "自然日/月/周使用scope.start_at/end_at或game_time_epoch；只有用户指定业务日时使用scope.time_basis=business。",
+        "rule": "自然日/月/周使用scope.start_at/end_at或game_start_time_epoch；只有用户指定业务日时使用scope.time_basis=business。",
     } for name, table in tables.items()
         if {"snapshot_date", "game_time_epoch"} <= set(table["columns"])}
 
@@ -135,7 +135,7 @@ def game_scope_predicates(scope, columns, *, include_undated=False):
             continue
         bound = datetime.datetime.fromisoformat(scope[key])
         if scope["time_basis"] == "calendar":
-            column = "game_time_epoch"
+            column = "game_start_time_epoch" if "game_start_time_epoch" in columns else "game_time_epoch"
             value = exp.convert(bound.timestamp())
         else:
             column = "snapshot_date"

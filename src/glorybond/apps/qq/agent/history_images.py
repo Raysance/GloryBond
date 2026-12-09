@@ -77,7 +77,7 @@ def register_history_image_tool(registry, *, reader, load_image):
                 images.append({"type": "image_url", "image_url": {"url": "attachment://" + cache[url], "detail": "auto"}})
                 records.append({**record, "image_number": len(images), "status": "available"})
             except Exception:
-                records.append({**record, "status": "unavailable", "reason": "未取得像素，图片可能失效或超过本轮预算"})
+                records.append({**record, "status": "unavailable", "reason": "未取得图片数据"})
         return {"window": HISTORY_WINDOW, "returned_messages": len(rows), "matching_images": len(matches),
                 "images": records, "model_images": images, "notice": "仅覆盖 QQ 返回的近期消息，资料按消息从新到旧排列。"}
 

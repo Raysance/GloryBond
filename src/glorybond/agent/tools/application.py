@@ -81,6 +81,13 @@ class GameSQLArgs(SQLArgs):
         description="同一批查询的共享比赛口径，由服务端在聚合前统一应用。时间范围放这里，不在各条SQL另写不同口径。")
 
 
+class BattleListArgs(Args):
+    query: Query = Field(description="使用game_data同一SQL目录筛选；返回player_key、game_seq两列，每行指定一个玩家的一局。可用JOIN、EXISTS、窗口、排序和LIMIT组合条件。")
+    scope: GameScope = Field(default_factory=GameScope)
+    title: str = Field(min_length=1, max_length=160,
+        description="给用户看的列表标题，简述实际筛选条件；不写SQL或内部ID。")
+
+
 class ChatSQLArgs(SQLArgs):
     group_id: str | None = Field(default=None, pattern=r"^(?:[0-9]{1,20}|\*)$",
         description="省略采用入口默认群范围；仅跨群授权调用者可指定其他群或用 * 查询全部群")
@@ -270,6 +277,11 @@ def register_application_tools(registry, *, service, catalogs, webpages=None, do
 
     async def game_sql(args, ctx):
         return await sql(args, ctx, "game")
+
+    async def battle_list(args, ctx):
+        result = await service.create_battle_list(args.model_dump(), ctx)
+        return ToolResult(result.get("ok", True), data=result,
+                          error=result.get("error"), code=result.get("code"))
 
     async def power_sql(args, ctx):
         return await sql(args, ctx, "power")
@@ -483,6 +495,20 @@ def register_application_tools(registry, *, service, catalogs, webpages=None, do
             ("game.read",),
             SQL_TOOL_TIMEOUT_SECONDS,
             "read",
+        ),
+        (
+            "create_battle_list",
+            "按game_data同一数据库schema筛选战绩，生成可打开并点击单局详情的战绩列表链接。"
+            "可直接用于查找对局、多轮调整条件，或在任何回答中附上相关战绩；无需先做统计分析。"
+            "query只返回player_key、game_seq，页面数据由归档填充，保留查询顺序及不同玩家视角。"
+            "scope与analyze_game_database一致。返回链接、条目数、不同对局数和截断状态；"
+            "空结果不生成链接。链接有有效期；只包含已归档记录，不请求营地补全。",
+            BattleListArgs,
+            battle_list,
+            "game_data",
+            ("game.read",),
+            SQL_TOOL_TIMEOUT_SECONDS,
+            "artifact_write",
         ),
         (
             "list_reference_catalogs",

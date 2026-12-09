@@ -22,9 +22,8 @@ class GameScopeTests(unittest.TestCase):
     def setUp(self):
         self.db = sqlite3.connect(":memory:")
         self.addCleanup(self.db.close)
-        self.db.execute("CREATE TABLE battles (game_seq INTEGER, snapshot_date TEXT, game_time_epoch INTEGER, is_official BOOLEAN)")
-        self.db.execute("CREATE TABLE roster (game_seq INTEGER, snapshot_date TEXT, game_time_epoch INTEGER, is_official BOOLEAN)")
-        self.db.execute("CREATE TABLE equipment (game_seq INTEGER, snapshot_date TEXT, game_time_epoch INTEGER, is_official BOOLEAN)")
+        for table in ('battles', 'roster', 'equipment'):
+            self.db.execute(f"CREATE TABLE {table} (game_seq INTEGER, snapshot_date TEXT, game_time_epoch INTEGER, game_start_time_epoch INTEGER, is_official BOOLEAN)")
         records = [
             (1, "2024-12-31", "2024-12-31T23:50:00+08:00", True),
             (2, "2024-12-31", "2025-01-01T00:10:00+08:00", True),
@@ -32,12 +31,13 @@ class GameScopeTests(unittest.TestCase):
             (4, "2025-01-31", "2025-02-01T00:00:00+08:00", True),
         ]
         for game, day, timestamp, official in records:
-            row = (game, day, datetime.datetime.fromisoformat(timestamp).timestamp(), official)
-            self.db.execute("INSERT INTO battles VALUES (?,?,?,?)", row)
+            start = datetime.datetime.fromisoformat(timestamp).timestamp()
+            row = (game, day, start + 1200, start, official)
+            self.db.execute("INSERT INTO battles VALUES (?,?,?,?,?)", row)
             for _ in range(4):
-                self.db.execute("INSERT INTO roster VALUES (?,?,?,?)", row)
+                self.db.execute("INSERT INTO roster VALUES (?,?,?,?,?)", row)
             for _ in range(6):
-                self.db.execute("INSERT INTO equipment VALUES (?,?,?,?)", row)
+                self.db.execute("INSERT INTO equipment VALUES (?,?,?,?,?)", row)
         definitions = {"chat_player_battles": "SELECT * FROM battles",
                        "chat_player_battle_roster": "SELECT * FROM roster",
                        "chat_player_equipment": "SELECT * FROM equipment"}

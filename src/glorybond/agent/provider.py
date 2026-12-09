@@ -12,6 +12,20 @@ from glorybond.agent.image_reader import ImageReader
 from glorybond.agent.model_metadata import metadata_messages, model_metadata
 
 
+DEFAULT_CHAT_MAX_TOKENS = 32768
+
+
+class ModelOutputLimit(ValueError):
+    """A provider-confirmed output limit, not an availability failure."""
+    def __init__(self, max_tokens, usage):
+        completion = usage.get("completion_tokens")
+        reason = (f"达到单轮输出上限（{max_tokens} tokens）" if type(completion) in (int, float) and completion >= max_tokens
+                  else "因长度限制被截断（finish_reason=length）")
+        super().__init__(f"模型生成{reason}，未返回完整答案或工具调用。")
+        self.usage = usage
+        self.finish_reason = "length"
+
+
 class ModelUnavailable(RuntimeError):
     def __init__(self, message, status_code=None):
         super().__init__(message)
@@ -206,6 +220,10 @@ class DeepSeekModel:
             ]
         if tools:
             payload.update(tools=tools, tool_choice=tool_choice)
+        if (self.protocol == "deepseek" and payload["thinking"]["type"] == "enabled"
+                and selected_model.rsplit("/", 1)[-1] in {"deepseek-flash", "deepseek-v4-pro",
+                    "deepseek-v4-flash", "deepseek-v4-flash-vision-exp"}):
+            payload["reasoning_effort"] = self.reasoning_effort
         if self.response_format:
             payload["response_format"] = self.response_format
         configure_chat_payload(payload, self.protocol)
@@ -292,6 +310,12 @@ class DeepSeekModel:
                         await flush()
                         last_emit = time.monotonic()
         await flush()
+        if finish == "length":
+            # Even syntactically complete calls can belong to a truncated batch.
+            # Never execute them, publish a partial answer, or retry on a backup.
+            raise ModelOutputLimit(self.max_tokens, usage)
+        if finish not in {None, "stop", "tool_calls"}:
+            raise ModelUnavailable(f"模型生成未完成（finish_reason={finish}）")
         if not (text or calls) or finish is None:
             raise ModelUnavailable('模型流未完整返回回答或工具调用')
         message = {"role": "assistant", "content": "".join(text)}

@@ -148,7 +148,7 @@ class XBusinessTests(unittest.TestCase):
              patch.object(ZAPI, 'ai_api', return_value='invalid'):
             card = json.loads(BUSINESS.post_card(self.user, {'id':'11','text':'Hello','lang':'en'}))
         self.assertEqual(card['post']['translation'], '翻译暂不可用')
-        self.assertIn('暂不可用', card['note'])
+        self.assertIn('未取得热门回复', card['note'])
 
     def test_unsubscribe_does_not_remove_other_users_record(self):
         self.state.records.append(dict(self.user, user_qid="10002"))

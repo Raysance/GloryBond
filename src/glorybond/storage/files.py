@@ -795,6 +795,28 @@ def write_web_history_payload(filename_hashed, payload):
     return json_path
 
 
+def publish_web_battle_list(payload, description, *, store, directory, server_domain, ttl):
+    """Publish a bounded list using the existing /query artifact and fixed TTL."""
+    from pathlib import Path
+    from glorybond.apps.web.artifacts import make_hash, history_route_payload, route_url
+    from glorybond.time import current_datetime_text, current_timestamp
+
+    filename, token = make_hash(), make_hash()
+    target = Path(directory) / "temp_files"
+    target.mkdir(parents=True, exist_ok=True, mode=0o750)
+    path = target / f"{filename}.json"
+    with path.open("x", encoding="utf-8") as output:
+        json.dump(payload, output, ensure_ascii=False, allow_nan=False)
+    contents = history_route_payload(filename, description, current_datetime_text())
+    try:
+        store.set("hok:web:artifact:" + token, json.dumps(contents, ensure_ascii=False), ex=ttl)
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
+    return {"url": route_url("query_select", token, server_domain), "expires_in_seconds": ttl,
+            "expires_at": current_timestamp() + ttl}
+
+
 def write_daily_history_export(date_text, payload):
     """Persist one daily history export through the archive-aware writer."""
     path = os.path.join(data_root, "history", f"{date_text}.json")

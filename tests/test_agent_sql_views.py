@@ -219,7 +219,7 @@ class RosterSemanticsTests(unittest.TestCase):
         db.row_factory = sqlite3.Row
         db.execute("ATTACH DATABASE ':memory:' AS hok")
         db.execute('''CREATE TABLE hok.chat_player_battle_source (
-            snapshot_date TEXT, player_key TEXT, game_seq INTEGER, game_time_epoch INTEGER,
+            snapshot_date TEXT, player_key TEXT, game_seq INTEGER, game_time_epoch INTEGER, game_start_time_epoch INTEGER,
             hero_name TEXT, map_name TEXT, map_type INTEGER, is_official BOOLEAN,
             result TEXT, game_grade NUMERIC, player_camp TEXT, role_id INTEGER,
             participant_index INTEGER, record_source TEXT)''')
@@ -234,8 +234,8 @@ class RosterSemanticsTests(unittest.TestCase):
         for game in range(1, 5):
             for name, role, camp in perspectives:
                 index = next((i for i, (r, _) in enumerate(participants) if r == role), None) if role is not None else None
-                db.execute('INSERT INTO hok.chat_player_battle_source VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                           ('2026-01-01', name, game, game, '本人英雄', '排位', 1, True, '胜利', 8, camp, role, index, 'battle_record'))
+                db.execute('INSERT INTO hok.chat_player_battle_source VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                           ('2026-01-01', name, game, game, game, '本人英雄', '排位', 1, True, '胜利', 8, camp, role, index, 'battle_record'))
             for index, (role, camp) in enumerate(participants):
                 db.execute('INSERT INTO hok.battle_participants VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
                            (game, role, camp, index, '参赛者', index, '英雄', 1, 1, 1, 8, 100, '{}'))

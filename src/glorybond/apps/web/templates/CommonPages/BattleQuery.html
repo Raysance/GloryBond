@@ -1414,6 +1414,12 @@
                 </span>
             </button>
             <div id="queryTargetContent" class="query-target-content glass-meta-body">
+                {% if query_target.Description %}
+                <div class="query-tag"><span class="tag-label">内容:</span><span class="tag-value">{{ query_target.Description }}</span></div>
+                {% endif %}
+                {% if query_target.Notice %}
+                <div class="query-tag"><span class="tag-value">{{ query_target.Notice }}</span></div>
+                {% endif %}
                 <!-- 动态生成筛选标签 -->
                 {% if query_target.PlayerName %}
                 <div class="query-tag"><span class="tag-label">玩家:</span><span class="tag-value">{{ query_target.PlayerName }}</span></div>
@@ -2088,7 +2094,7 @@
                 // 统一数据格式
                 allBattles = data.map(game => ({
                     ...game,
-                    gameresult: (game.Result === '胜利' ? 1 : 2),
+                    gameresult: (game.Result === '胜利' ? 1 : game.Result === '失败' ? 2 : null),
                     killcnt: game.KillCnt,
                     deadcnt: game.DeadCnt,
                     assistcnt: game.AssistCnt,
@@ -2116,7 +2122,7 @@
                         targetRoleId: latestMatch.roleId,
                         roleList: [{
                             roleId: latestMatch.roleId,
-                            roleName: latestMatch.Nickname || latestMatch.realname,
+                            roleName: {{ query_target.Description | default('') | tojson }} || latestMatch.Nickname || latestMatch.realname,
                             roleJobName: latestMatch.MapName,
                             roleIcon: ""
                         }],
@@ -2124,7 +2130,7 @@
                             mods: [
                                 { name: '总场次', content: allBattles.length.toString() },
                                 { name: 'MVP', content: allBattles.filter(b => b.mvpcnt > 0).length.toString() },
-                                { name: '胜率', content: (allBattles.filter(b => b.gameresult === 1).length / allBattles.length * 100).toFixed(1) + '%' }
+                                { name: '胜率', content: battleListWinRate(allBattles) }
                             ]
                         }
                     };
@@ -2154,6 +2160,7 @@
 
         // 辅助格式化时间
         function formatDate(timestamp) {
+            if (timestamp === null || timestamp === undefined || timestamp === '') return '时间未知';
             const date = new Date(timestamp * 1000);
             return `${date.getFullYear()}-${date.getMonth()+1}-${date.getDate()} ${date.getHours().toString().padStart(2,'0')}:${date.getMinutes().toString().padStart(2,'0')}`;
         }
@@ -2166,6 +2173,10 @@
         
         // 处理卡片点击事件，跳转到战斗详情页面
         function handleBattleCardClick(battle, profileData, cardElement) {
+            if (battle.DetailAvailable === false) {
+                showToast('该条归档缺少可用的详情入口', 'info');
+                return;
+            }
             try {
                 if (cardElement) {
                     if (cardElement.dataset.loading === 'true') {
@@ -2185,7 +2196,7 @@
                 // 从e.json数据中提取所需参数
                 const gameSvr = battle.gameSvrId || '';
                 const gameSeq = battle.gameSeq || '';
-                const targetRoleId = profileData.targetRoleId || '';
+                const targetRoleId = battleListRoleId(battle, profileData);
                 const relaySvr = battle.relaySvrId || '';
                 const battleType = parseInt(battle.pvpType) || 0;
                 
@@ -2392,7 +2403,7 @@
                 // 提取战局信息参数 - 与战斗详情页面保持一致
                 const gameSvr = battle.gameSvrId || '';
                 const gameSeq = battle.gameSeq || '';
-                const targetRoleId = profileData.targetRoleId || '';
+                const targetRoleId = battleListRoleId(battle, profileData);
                 const relaySvr = battle.relaySvrId || '';
                 const battleType = parseInt(battle.pvpType) || 0;
                 
@@ -2512,7 +2523,7 @@
                 // 提取战局信息参数 - 与战斗详情页面保持一致
                 const gameSvr = battle.gameSvrId || '';
                 const gameSeq = battle.gameSeq || '';
-                const targetRoleId = profileData.targetRoleId || '';
+                const targetRoleId = battleListRoleId(battle, profileData);
                 const relaySvr = battle.relaySvrId || '';
                 const battleType = parseInt(battle.pvpType) || 0;
                 
@@ -3304,11 +3315,11 @@
                     // 创建比赛项目
                     const battleItem = document.createElement('div');
                     const gameResult = parseInt(battle.gameresult) || 0;
-                    const resultClass = gameResult === 1 ? 'win' : 'lose';
-                    const bgClass = gameResult === 1 ? 'win-bg' : 'lose-bg';
+                    const resultClass = gameResult === 1 ? 'win' : gameResult === 2 ? 'lose' : '';
+                    const bgClass = gameResult === 1 ? 'win-bg' : gameResult === 2 ? 'lose-bg' : '';
                     battleItem.className = `battle-item ${bgClass}`;
                     battleItem.style.cursor = 'pointer'; // 添加鼠标指针样式
-                    const resultText = gameResult === 1 ? '胜利' : '失败';
+                    const resultText = gameResult === 1 ? '胜利' : gameResult === 2 ? '失败' : '未知';
                     
                     const killcnt = parseInt(battle.killcnt) || 0;
                     const deadcnt = parseInt(battle.deadcnt) || 0;
@@ -3389,9 +3400,10 @@
                         <div class="battle-info">
                             <div class="battle-header">
                                 <div class="battle-title">
-                                    <strong style="font-size: 0.95rem; color: var(--dark-color);">${battle.mapName || '未知地图'}</strong>
+                                    <strong style="font-size: 0.95rem; color: var(--dark-color);">${battleText(battle.mapName || '未知地图')}</strong>
                                 </div>
-                                ${battle.Nickname ? `<div class="user-nickname" style="font-size: 0.82rem; color: var(--primary-color); opacity: 0.85; margin: 2px 0; font-weight: 500;">👤 ${battle.Nickname}</div>` : ''}
+                                ${battle.Nickname ? `<div class="user-nickname" style="font-size: 0.82rem; color: var(--primary-color); opacity: 0.85; margin: 2px 0; font-weight: 500;">👤 ${battleText(battle.Nickname)}</div>` : ''}
+                                ${battle.RecordSource === 'battle_participant' ? '<div class="battle-meta">同局详情中的个人视角</div>' : ''}
                             </div>
                             <div class="battle-meta">
                                 <div class="battle-time">
@@ -3404,7 +3416,7 @@
                             </div>
                             <div class="stats">
                                 <div class="stat kda-stat">
-                                    <span class="stat-value">${killcnt}/${deadcnt}/${assistcnt}</span>
+                                    <span class="stat-value">${battle.killcnt ?? '—'}/${battle.deadcnt ?? '—'}/${battle.assistcnt ?? '—'}</span>
                                 </div>
                                 <div class="stat grade-stat">
                                     <span class="stat-label">评分</span>

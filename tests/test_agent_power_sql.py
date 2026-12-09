@@ -69,7 +69,7 @@ class PowerContractTests(unittest.TestCase):
         epoch = int(datetime.datetime.fromisoformat('2026-11-02T00:10:00+08:00').timestamp())
         db.executemany('INSERT INTO power VALUES (?,?,?,?)', [(1, '2026-11-01', epoch, 1),
             (2, '2026-11-02', epoch + 86400, 1), (3, '2026-11-01', epoch, 0), (4, None, None, 1)])
-        definitions = {name: 'SELECT * FROM power' for name in CATALOG['tables']}
+        definitions = {name: 'SELECT *, game_time_epoch AS game_start_time_epoch FROM power' for name in CATALOG['tables']}
         with patch.dict(worker.CONTEXT, {'definitions': definitions, 'catalogs': {'power_sql': CATALOG},
                 'validation': validation.__dict__}, clear=True):
             for scope, count in [

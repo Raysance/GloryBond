@@ -64,6 +64,7 @@ SQL 返回的 coverage 明示归档边界；空结果或末条记录时间不能
 `analyze_game_database.scope` 在对局、装备和阵容关系聚合前统一筛选，默认
 `mode=official,time_basis=calendar`。`start_at/end_at` 是含时区的左闭右开边界，
 由程序转换为开局秒值；自然时间口径禁止按 `snapshot_date` 过滤、分组或排序对局。
+归档的 `game_time_epoch` 与 `game_time_label` 保留来源结束时间；语义层新增 `game_start_time_epoch`，由结束秒值减有效对局时长得到，时长缺失或无效时保持 NULL。自然日/周/月筛选与底蕴活动间隔统一使用开局时间，可信入口 `as_of` 仍按结束时间限制可读战绩；既有列表卡片保持结束时间显示并明确标注。
 只有明确业务日查询才使用 `time_basis=business`，边界为北京时间零点。
 资料快照保留自身时钟。独立底蕴工具的两种关系统一使用归档开局时间；`evaluated_at` 仅表示评估时间。
 开局时间未知的底蕴不进入指定时间区间；无时间筛选时可读取并明确未知。范围随 observation 批次返回，
@@ -83,6 +84,10 @@ QQAgent/LocalAgent.budget，工具参数限制在共享工具模型中。不存�
 票据链、旧问题模板或第二套 SQL 执行器。
 
 ## 产物与状态
+
+`game_data/create_battle_list(query, scope, title)` 使用同一语义目录、AST校验与只读执行器，query须只返回 `player_key,game_seq` 两列。可用EXISTS/关联/窗口/排序筛选，按现有AgentSQL行数与字节上限读取；随后固定投影重新核实这些账号对局，读取页面所需字段，不信任模型自填KDA、角色或跳转参数。按玩家与对局去重并保留顺序，相同对局可保留多个玩家视角。成功才发布现有 `/query` 链接，返回row_count、match_count、truncated、scope和过期时间；空结果不发布。生成文件及Redis链接是产物写入，结果未知不自动重复。
+
+`read_battle_analysis(game_seq)` 的AI入口已暂停，工具注册、模型目录和worker RPC均撤下；原始复盘表仍不加入模型SQL白名单。固定参数存储读取与离线精简实现保留，不由聊天触发。已存JSONB和正常采集流程不变，不补采缺失历史。
 
 绘图用 `render_plot` 或隔离 `execute_python`；主题在 `resources/agent/plots/catalog.json`。
 Python 只在关闭网络、清空凭据环境的 Linux bubblewrap 中执行。图表由 QQ 出口校验、
@@ -105,6 +110,6 @@ QQ 消息、图片和轨迹沿用现有出口。trace 请求/响应及工具结�
 
 模型发现 `power_data` 时获得字段说明、统计口径及完整参数/SQL示例。能力目录同时说明同局历史指标、授权和人机标记的来源。先用少量 JSON 样本核对字段和值域，再在数据库聚合；结果可复用原有 dataset、绘图和沙箱工具。QQ/Web 共用此工具；不新增数据库表、授权或迁移。验证使用 `tests.test_agent_power_sql`、`tests.test_agent_extra_players`；PostgreSQL JSON 验证可通过 `HOK_TEST_POSTGRES_DSN` 启用 `tests.test_agent_power_postgres`，只执行合成数据 SELECT。
 
-`match_average_level` 为双方底蕴平均，任一侧无有效值时返回 NULL。参赛者的 `previous_game_time_epoch`、`gap_since_previous_game_seconds` 与前后 `record_source` 来自全模式 `chat_player_battle_facts`，在本轮范围筛选前计算窗口，避免筛掉未评估局、其他模式或区间前一局后制造活动断档。此间隔只反映已收录记录；评估行序不是完整比赛序列。
+`match_average_level` 为双方底蕴平均，任一侧无有效值时返回 NULL。参赛者的 `previous_game_time_epoch`（上局开局秒值）、`gap_since_previous_game_seconds` 与前后 `record_source` 来自全模式 `chat_player_battle_facts`，在本轮范围筛选前计算窗口，避免筛掉未评估局、其他模式或区间前一局后制造活动断档。此间隔只反映已收录记录；评估行序不是完整比赛序列。
 
 内部 `chat_power_team_flags` 按 `(game_seq,side)` 聚合完整阵容。人数为5、授权字段全部明确false/0且团队底蕴0/NULL时，项目人机队标记为true；人数或授权信息不全为NULL，有授权者或有效团队底蕴则为false。`participant_side_is_bot` / `rival_side_is_bot` 提供个人视角，整局 `my_side_is_bot` / `opponent_side_is_bot` 保留采集视角。标记不使用player_key、昵称或错误次数。统计分别报告标记未知、人机样本及有效底蕴分母。

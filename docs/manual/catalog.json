@@ -113,7 +113,8 @@
         "set_reply_preferences",
         "read_group_member_profile",
         "query_kpl",
-        "analyze_power_database"
+        "analyze_power_database",
+        "create_battle_list"
       ],
       "code": [
         {
@@ -162,7 +163,8 @@
       "tools": [
         "set_reply_mention",
         "send_group_member_private_message",
-        "manage_chat_ignored_users"
+        "manage_chat_ignored_users",
+        "create_battle_list"
       ],
       "code": [
         {
@@ -249,17 +251,37 @@
       "title": "忽略与恢复AI聊天",
       "parent": "chat",
       "summary": "所有当前群成员可通过工具持久忽略或恢复用户的本群AI请求并查看名单；普通业务命令继续可用。",
-      "keywords": ["忽略", "恢复AI聊天", "屏蔽", "忽略名单", "解除忽略"],
-      "tools": ["manage_chat_ignored_users"],
+      "keywords": [
+        "忽略",
+        "恢复AI聊天",
+        "屏蔽",
+        "忽略名单",
+        "解除忽略"
+      ],
+      "tools": [
+        "manage_chat_ignored_users"
+      ],
       "document": {
         "path": "docs/manual/chapters/chat.md",
         "heading": "忽略与恢复AI聊天"
       },
       "code": [
-        {"path": "src/glorybond/apps/qq/agent/ignored_users.py", "symbol": "register_chat_ignore_tool"},
-        {"path": "src/glorybond/features/facade.py", "symbol": "agent_chat_ignore_operation"},
-        {"path": "src/glorybond/apps/qq/handlers/chat.py", "symbol": "prepare_live_chat_request"},
-        {"path": "src/glorybond/features/facade.py", "symbol": "is_agent_chat_ignored"}
+        {
+          "path": "src/glorybond/apps/qq/agent/ignored_users.py",
+          "symbol": "register_chat_ignore_tool"
+        },
+        {
+          "path": "src/glorybond/features/facade.py",
+          "symbol": "agent_chat_ignore_operation"
+        },
+        {
+          "path": "src/glorybond/apps/qq/handlers/chat.py",
+          "symbol": "prepare_live_chat_request"
+        },
+        {
+          "path": "src/glorybond/features/facade.py",
+          "symbol": "is_agent_chat_ignored"
+        }
       ]
     },
     {
@@ -284,7 +306,11 @@
         "抽帧",
         "转写"
       ],
-      "tools": ["read_image", "read_recent_group_images", "read_media"],
+      "tools": [
+        "read_image",
+        "read_recent_group_images",
+        "read_media"
+      ],
       "code": [
         {
           "path": "src/glorybond/agent/tools/images.py",
@@ -1126,7 +1152,12 @@
       "title": "多久没打了排名",
       "parent": "games",
       "summary": "#多久没打了按距最近收录对局时间从长到短排名，只读已保存战绩，全模式、不限赛季，不请求营地或客户端；隐藏和无有效记录不参与排名，采集缺档不代表没有游玩。",
-      "keywords": ["多久没打了", "多久没打排名", "多久没打排行", "最近收录对局"],
+      "keywords": [
+        "多久没打了",
+        "多久没打排名",
+        "多久没打排行",
+        "最近收录对局"
+      ],
       "document": {
         "path": "docs/manual/chapters/games.md",
         "heading": "多久没打了排名"
@@ -1153,7 +1184,11 @@
         "多久没上线",
         "player_status_process"
       ],
-      "tools": ["search_hok_functions", "describe_hok_function", "call_hok_function"],
+      "tools": [
+        "search_hok_functions",
+        "describe_hok_function",
+        "call_hok_function"
+      ],
       "document": {
         "path": "docs/manual/chapters/games.md",
         "heading": "在线状态"
@@ -1178,7 +1213,13 @@
       "title": "凌晨对局回顾归档",
       "parent": "games",
       "summary": "每日战绩导出后，为当批已有详情的5v5对局保存完整营地回顾JSONB，按局去重，保留空值与未知字段；无历史补采、网页回放或AI查询入口。",
-      "keywords": ["整局回顾", "复盘", "凌晨导出", "位置轨迹", "battle-analysis"],
+      "keywords": [
+        "整局回顾",
+        "复盘",
+        "凌晨导出",
+        "位置轨迹",
+        "battle-analysis"
+      ],
       "tools": [],
       "document": {
         "path": "docs/manual/chapters/games.md",
@@ -1433,7 +1474,9 @@
         "远程",
         "本地"
       ],
-      "tools": ["read_run_history"],
+      "tools": [
+        "read_run_history"
+      ],
       "code": [
         {
           "path": "src/glorybond/agent/local_logs.py",
@@ -2056,12 +2099,23 @@
         {
           "path": "src/glorybond/apps/qq/handlers/history_query.py",
           "symbol": "history_query_reply"
+        },
+        {
+          "path": "src/glorybond/features/game/battle_lists.py",
+          "symbol": "pack_battle_list"
+        },
+        {
+          "path": "src/glorybond/features/game/battle_review.py",
+          "symbol": "compact_battle_analysis"
         }
       ],
       "document": {
         "path": "docs/manual/chapters/history_query_rules.md",
         "heading": null
-      }
+      },
+      "tools": [
+        "create_battle_list"
+      ]
     },
     {
       "id": "history_window_limits",

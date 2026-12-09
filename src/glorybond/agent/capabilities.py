@@ -72,6 +72,13 @@ class Capabilities:
             "web_search", query=query, max_results=max_results, result_type=result_type
         )
 
+    async def create_battle_list(self, args, ctx):
+        return await self.bridge.call(
+            "create_battle_list", **args, principal=remote_chat_identity(ctx.principal),
+            **({"as_of": ctx.request.metadata["message_timestamp"]}
+               if "message_timestamp" in ctx.request.metadata else {}),
+        )
+
     async def kpl_query(self, args):
         return await self.bridge.call("kpl_query", **args)
 

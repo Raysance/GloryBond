@@ -25,6 +25,7 @@ RECORDED_COLUMNS = {
     'snapshot_date': 'text', 'player_key': 'text', 'player_index': 'integer',
     'detail_index': 'integer', 'user_id': 'bigint', 'role_id': 'bigint',
     'game_seq': 'bigint', 'game_time_label': 'text', 'game_time_epoch': 'bigint',
+    'game_start_time_epoch': 'bigint',
     'hero_name': 'text', 'map_name': 'text', 'map_type': 'integer',
     'star_after_game': 'integer', 'peak_grade_after': 'integer', 'peak_grade_before': 'integer',
     'kill_count': 'integer', 'death_count': 'integer', 'assist_count': 'integer',
@@ -73,7 +74,8 @@ class ExtraPlayerSQLTests(unittest.TestCase):
                 selection.replace(parse_one('participant.payload AS participant_payload', read='postgres'))
         definitions['chat_battle_power_players'] = power_view.sql(dialect='postgres')
         definitions['chat_power_match_clock'] = ('SELECT game_seq, MIN(snapshot_date) AS snapshot_date, '
-            'MIN(game_time_epoch) AS game_time_epoch FROM hok.recorded GROUP BY game_seq')
+            'MIN(game_time_epoch) AS game_time_epoch, MIN(game_start_time_epoch) AS game_start_time_epoch FROM hok.recorded GROUP BY game_seq')
+        self.db.create_function('REGEXP_I_LIKE', 2, lambda value, pattern: re.search(pattern, value or '', re.I) is not None)
         self.db.create_function('REGEXP', 2, lambda pattern, value: re.search(pattern, value or '') is not None)
         context = {'definitions': definitions, 'catalogs': {'hok_sql': CATALOG, 'power_sql': POWER_CATALOG},
                    'validation': validation.__dict__}
@@ -106,6 +108,7 @@ class ExtraPlayerSQLTests(unittest.TestCase):
                    record_source='battle_record', is_official=True, player_camp='1',
                    participant_payload='{}', battle_payload='{}')
         row.update(changes)
+        row['game_start_time_epoch'] = changes.get('game_start_time_epoch', row['game_time_epoch'])
         self.db.execute('INSERT INTO hok.recorded VALUES (' + ','.join('?' for _ in row) + ')', list(row.values()))
 
     def add_participant(self, game, index, role, user, camp):
@@ -114,10 +117,13 @@ class ExtraPlayerSQLTests(unittest.TestCase):
         self.db.execute('INSERT INTO hok.battle_participants VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
             (game, index, camp, role, user, '不用于身份匹配', 11, '额外成员英雄', 2, 9, 4, 3, 5000, json.dumps(payload)))
 
-    def query(self, sql, scope=None):
+    def query(self, sql, scope=None, *, as_of=None):
         catalog = POWER_CATALOG if 'chat_battle_power' in sql else CATALOG
         normalized = validation.validate_readonly_sql(sql, allowed_tables=catalog['tables'], schema_name='hok')
-        compiled = worker.expand_semantic_views(normalized, validation.normalize_game_scope(scope or {}), self.bindings)
+        query_scope = validation.normalize_game_scope(scope or {})
+        if as_of is not None:
+            query_scope['as_of'] = as_of
+        compiled = worker.expand_semantic_views(normalized, query_scope, self.bindings)
         return [dict(row) for row in self.db.execute(parse_one(compiled, read='postgres').sql(dialect='sqlite'))]
 
     def test_exact_extra_identity_owns_stats_and_matches_are_not_multiplied(self):
@@ -223,6 +229,35 @@ class ExtraPlayerSQLTests(unittest.TestCase):
             self.assertEqual(read.call_count, 2)
         self.assertIn('new_member', cursor.execute.call_args.args[0])
         self.assertNotIn("CAST('extra'", cursor.execute.call_args.args[0])
+
+    def test_raw_end_clock_derives_start_for_all_perspectives_and_keeps_as_of_at_completion(self):
+        end = int(datetime.datetime.fromisoformat('2026-01-01T00:15:00+08:00').timestamp())
+        self.add_record('main', 901, 101, 0, game_time_epoch=end, duration_seconds=1200)
+        self.add_participant(901, 0, 101, 1001, '1')
+        self.add_participant(901, 1, 103, 1003, '1')
+        definitions = dict(worker.CONTEXT['definitions'])
+        # Keep the actual raw clock/deduplication CTE; avoid the unrelated
+        # PostgreSQL-only LATERAL participant projection in SQLite.
+        columns = ','.join(('k.' if name == 'game_start_time_epoch' else 'r.') + name
+                           for name in RECORDED_COLUMNS)
+        definitions['chat_recorded_battle_source'] = (
+            f'SELECT {columns} FROM hok.recorded r JOIN hok.chat_battle_record_keys k '
+            'ON r.player_key=k.player_key AND r.game_seq=k.game_seq '
+            'AND r.snapshot_date=k.snapshot_date')
+        scope = {'start_at': '2025-12-31T00:00:00+08:00', 'end_at': '2026-01-01T00:00:00+08:00'}
+        with patch.dict(worker.CONTEXT, {'definitions': definitions}):
+            rows = self.query("SELECT player_key,game_time_epoch,game_start_time_epoch FROM hok.chat_player_battles "
+                              "WHERE game_seq=901 AND player_key IN ('main','extra') ORDER BY player_key", scope)
+            self.assertEqual(rows, [dict(player_key=key, game_time_epoch=end, game_start_time_epoch=end-1200)
+                                    for key in ('extra', 'main')])
+            self.assertEqual(self.query("SELECT game_seq FROM hok.chat_player_battle_roster WHERE game_seq=901",
+                                        {'start_at': '2026-01-01T00:00:00+08:00'}), [])
+            self.assertEqual(self.query("SELECT game_seq FROM hok.chat_player_battles WHERE game_seq=901",
+                                       scope, as_of='2026-01-01T00:10:00+08:00'), [])
+            self.db.execute('UPDATE hok.recorded SET duration_seconds=NULL WHERE game_seq=901')
+            self.assertEqual(self.query("SELECT game_seq FROM hok.chat_player_battles WHERE game_seq=901", scope), [])
+            self.assertIsNone(self.query("SELECT game_start_time_epoch FROM hok.chat_player_battles "
+                                         "WHERE game_seq=901 AND player_key='main'")[0]['game_start_time_epoch'])
 
 
 if __name__ == '__main__':

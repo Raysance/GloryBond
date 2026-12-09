@@ -79,7 +79,7 @@ def post_card(item, post):
         replies = bundle["replies"]
         sample_size, replies_available = bundle['sample_size'], True
     except Exception:
-        replies, note = [], "热门回复暂不可用（可能受登录状态、限流或网页结构变化影响）"
+        replies, note = [], "未取得热门回复"
         sample_size, replies_available = 0, False
     _translate([post, *replies])
     return _facade()._x_render_message({"post": post, "replies": replies, "note": note,

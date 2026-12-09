@@ -26,7 +26,7 @@ def steam_api_owned_games(api_key, steam_id):
         return normalized
     except Exception:
         # Transport errors can include the key-bearing request URL.
-        raise RuntimeError("Steam 游戏库或累计时长不可读取，请检查可见性、凭据及代理连接") from None
+        raise RuntimeError("未取得完整的 Steam 游戏库与累计时长数据") from None
 
 
 def steam_api_user_status(api_key, steam_id):

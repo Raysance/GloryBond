@@ -42,33 +42,31 @@ def readable_reason(details):
     kinds = {details["error_type"], *(c["error_type"] for c in details.get("causes", []))}
     status = details.get("diagnostics", {}).get("http_status")
     if status in {401, 403}:
-        return f"外部服务拒绝了访问（HTTP {status}），需要核对该服务的登录状态或访问权限。"
+        return f"外部服务拒绝了访问（HTTP {status}）。"
     if status == 429:
         return "外部服务正在限流（HTTP 429），本次请求未能完成。"
     if isinstance(status, int) and status >= 500:
         return f"外部服务返回服务器错误（HTTP {status}）。"
     if any("Timeout" in k for k in kinds):
-        return "等待服务响应超时，本次操作未能确认完成。"
+        return "操作超时。"
     if any(k in {"ConnectionError", "ConnectError", "ProxyError", "NetworkError", "ConnectionRefusedError", "gaierror"} for k in kinds):
-        return "连接服务失败，可能涉及网络、代理或目标服务；具体故障点尚未确认。"
+        return "连接失败。"
     if "ActionFailed" in kinds:
-        return "QQ 接口拒绝了本次操作。"
+        return "QQ 接口返回失败。"
     if "FileNotFoundError" in kinds:
-        return "操作需要的文件或资源不存在。"
+        return "未找到所需文件或路径。"
     if "PermissionError" in kinds:
         return "当前操作缺少所需权限。"
     if any(k in {"JSONDecodeError", "ParseError", "ValidationError"} for k in kinds):
-        return "收到的数据格式不符合当前接口要求，无法继续解析。"
-    if "ValueError" in kinds:
-        return "输入或返回数据未通过校验。"
-    return "处理过程中发生异常，本次操作未能完整完成。"
+        return "数据解析或校验失败。"
+    return ""
 
 
 def build_report(error, *, operation, report_id, partial=False, compact=False):
     details = exception_details(error, phase=operation)
     reason = readable_reason(details)
     timestamp = datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(timespec="seconds")
-    nodes = [f"{operation}异常\n{reason}\n"
+    nodes = [f"{operation}异常\n" + (f"{reason}\n" if reason else "")
              + ("已有结果继续保留，其余部分未完成。\n" if partial else "")
              + f"时间：{timestamp}\n报告编号：{report_id}"]
     nodes.append(compact_traceback(error) if compact else "".join(traceback.format_exception(error)))
@@ -112,7 +110,7 @@ def report_exception(error, *, operation, event=None, group_id=None, private=Fal
         nodes = build_report(error, operation=operation, report_id=report_id, partial=partial, compact=target[0] == "group")
         logging.getLogger(__name__).error("QQ_ERROR_REPORT %s", nodes[0],
                                          exc_info=(type(error), error, error.__traceback__))
-        options = {"sender_name": "机器人诊断", "title": operation + "异常", "preview": nodes[0].splitlines()[1],
+        options = {"sender_name": "机器人诊断", "title": operation + "异常", "preview": operation + "异常",
                    "metadata": {"source": "diagnostic", "error_report_id": report_id}}
         if event is not None:
             add_forward_msg(nodes, event=event, **options)

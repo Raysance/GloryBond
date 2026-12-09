@@ -50,7 +50,8 @@
         "participant_payload": "jsonb",
         "game_type": "integer",
         "is_mvp": "boolean",
-        "record_source": "text"
+        "record_source": "text",
+        "game_start_time_epoch": "bigint"
       }
     },
     "chat_player_equipment": {
@@ -70,7 +71,8 @@
         "equipment_index": "integer",
         "equipment_name": "text",
         "equipment_payload": "jsonb",
-        "record_source": "text"
+        "record_source": "text",
+        "game_start_time_epoch": "bigint"
       }
     },
     "chat_player_battle_roster": {
@@ -102,7 +104,8 @@
         "skill": "jsonb",
         "battle_stats": "jsonb",
         "is_mvp": "boolean",
-        "record_source": "text"
+        "record_source": "text",
+        "game_start_time_epoch": "bigint"
       }
     },
     "chat_personal_snapshots": {
@@ -182,8 +185,8 @@
     "用户给出配置昵称或别名时，从本次身份表取player_key过滤，不能用游戏内nickname或role_name等于用户叫法来定位。输出已关联玩家时保留player_key供最终回答映射配置昵称。",
     "result、player_result与participant_result使用中文'胜利'或'失败'。map_type=1排位、-1巅峰、0其他。star_after_game是折算总星数；rank_star是当前段位内星数，star是折算星数。",
     "语义视图已提供is_official，默认正式5v5直接过滤is_official IS TRUE。用户明确要求匹配、娱乐或全部时另选过滤并说明。英雄统计未给时期时默认当前赛季；组排、互动、共玩、总场次等一般历史统计未给时期时覆盖全部可用数据并返回最早/最晚时间。",
-    "日期以Asia/Shanghai为准。自然日/周/月按实际game_time_epoch，使用scope.start_at/end_at统一过滤；默认calendar时禁止用snapshot_date过滤、分组或排序对局。只有明确业务日统计才设scope.time_basis=business。game_time_label仅供展示。",
-    "game_grade是个人评分。胜率=胜局/有效场次（0到1）；KDA=(kill_count+assist_count)/GREATEST(death_count,1)，需说明按单局平均或汇总KDA。缺失评分用NULL排除，不强行填0；比较需返回样本数和时间范围。",
+    "日期以Asia/Shanghai为准。自然日/周/月按实际game_start_time_epoch，使用scope.start_at/end_at统一过滤；默认calendar时禁止用snapshot_date过滤、分组或排序对局。只有明确业务日统计才设scope.time_basis=business。game_time_label仅供展示。 game_start_time_epoch是程序计算的开局秒值，不能再减duration_seconds；不得自行把它改称结束时间。",
+    "game_grade保留来源的原始个人评分，不作归一化或百分制换算；目录不声明固定量表上限，不能从少量样本推断评分上限。胜率=胜局/有效场次（0到1）；KDA=(kill_count+assist_count)/GREATEST(death_count,1)，需说明按单局平均或汇总KDA。缺失评分用NULL排除，不强行填0；比较需返回样本数和时间范围。",
     "chat_player_battles.participant_payload中的battleRecords.position是本人分路，battleStats含本人伤害、承伤和参团等字段；阵容成员使用chat_player_battle_roster.position、skill和battle_stats。阵营关系只使用relation，不从camp、participant_index或red/blue顺序重新推断。",
     "已关联玩家胜负使用chat_player_battles.result，阵容分析使用chat_player_battle_roster.player_result；模型语义层不暴露带采集视角的完整战局payload。",
     "团队贡献系数口径：(5*个人评分/阵营总评分)*POWER((5*个人gold/阵营总gold)/辅助经济系数,-0.5)；最终装备名含学识宝石/近卫/极影时辅助经济系数为0.9（对应全队18%的经济基准），否则为1；辅助装备可直接从chat_player_equipment判断。分母非正或金钱缺失返回NULL。受益度及代表局指数不是现成字段；自定义比较须解释公式。",
@@ -192,7 +195,8 @@
     "同一分析的个人、队友和装备必须使用同一scope；默认服务端在三个对局关系统一过滤is_official IS TRUE。确需其他模式用scope.mode=all并明确SQL筛选。",
     "结果column_totals是返回行数值列的精确和，不是自动识别的业务总量；仅可加字段可作汇总，ID、均值及比率不可相加当总体。空值不补0，截断结果的合计不能作总体。",
     "队友同现与胜负相关不足以判定责任；须保持同一场次集合并比较对应表现、样本量及其他解释。",
-    "底蕴及整局power JSON改用独立power_data类别的analyze_power_database；本工具不查询底蕴关系。"
+    "底蕴及整局power JSON改用独立power_data类别的analyze_power_database；本工具不查询底蕴关系。",
+    "game_time_epoch保留归档来源的结束秒值（战绩的game_time_label为其展示文字）；game_start_time_epoch才是开局时间，由结束秒值减有效duration_seconds得到。时长缺失/无效时开局时间保持NULL。自然日scope与排序使用开局时间，页面卡片沿用来源结束时间，不对开局时间再次减时长。"
   ],
   "guidance": {
     "authoritative_schema": "tables.columns 是可查询列的完整白名单。不得查询 information_schema/pg_catalog，不得猜测目录中不存在的列；需要JSON子字段时先查询少量业务样本。",
@@ -204,16 +208,16 @@
     "time": {
       "chat_player_battles": {
         "business_day": "snapshot_date",
-        "exact_epoch": "game_time_epoch",
+        "exact_epoch": "game_start_time_epoch",
         "display_only": "game_time_label"
       },
       "chat_player_equipment": {
         "business_day": "snapshot_date",
-        "exact_epoch": "game_time_epoch"
+        "exact_epoch": "game_start_time_epoch"
       },
       "chat_player_battle_roster": {
         "business_day": "snapshot_date",
-        "exact_epoch": "game_time_epoch"
+        "exact_epoch": "game_start_time_epoch"
       }
     },
     "period_defaults": {
@@ -233,7 +237,7 @@
       "allow_predicate": false,
       "allow_grouping": false,
       "allow_ordering": false,
-      "rule": "精确时间、过滤和排序使用game_time_epoch；业务日使用snapshot_date。"
+      "rule": "精确时间、过滤和排序使用game_start_time_epoch；业务日使用snapshot_date。"
     }
   },
   "json_fields": {
@@ -311,5 +315,22 @@
       ]
     ]
   },
-  "version": "606c96e054cd178b"
+  "battle_tools": {
+    "create_battle_list": {
+      "purpose": "直接生成可打开的战绩列表，也可作为任意回答的补充链接，不要求先分析。",
+      "query": "同一SQL目录，只返回player_key和game_seq；支持组合筛选、ORDER BY及LIMIT。程序读取真实展示字段，不能传自行编造的战绩。",
+      "scope": "与analyze_game_database一致；同局多个玩家分别保留视角。结果受统一行数/字节上限约束，truncated必须说明。空列表不生成链接。",
+      "example": {
+        "title": "指定玩家与指定队友同队的失败局",
+        "query": {
+          "sql": "SELECT b.player_key, b.game_seq FROM hok.chat_player_battles b WHERE b.player_key=:player AND b.result='失败' AND EXISTS (SELECT 1 FROM hok.chat_player_battle_roster r WHERE r.player_key=b.player_key AND r.game_seq=b.game_seq AND r.relation='teammate' AND r.participant_player_key=:teammate) ORDER BY b.game_start_time_epoch DESC, b.game_seq DESC LIMIT 30",
+          "params": {
+            "player": "player_a",
+            "teammate": "player_b"
+          }
+        }
+      }
+    }
+  },
+  "version": "e0138bc39f6d7181"
 }

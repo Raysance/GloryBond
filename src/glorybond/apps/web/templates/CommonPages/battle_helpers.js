@@ -116,3 +116,11 @@ function battleDetailUrl(player, game, key) {
     return '/jump-battle?' + new URLSearchParams({gameSeq, targetRoleId: String(role),
         gameSvr: String(gameSvr), relaySvr: String(relaySvr), battleType: String(battleType), key});
 }
+function battleListRoleId(battle, profile) {
+    return String(Object.hasOwn(battle, 'roleId') ? (battle.roleId ?? '') : (profile?.targetRoleId ?? ''));
+}
+
+function battleListWinRate(battles) {
+    const known = battles.filter(battle => battle.gameresult === 1 || battle.gameresult === 2);
+    return known.length ? (known.filter(battle => battle.gameresult === 1).length / known.length * 100).toFixed(1) + '%' : '—';
+}

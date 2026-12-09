@@ -84,11 +84,10 @@ def failure_summary(trace):
     """Describe recorded failure facts without another model call or raw context."""
     events = trace["events"]
     error = next((e["data"] for e in reversed(events) if e["kind"] == "run.error"), {})
-    error_type = str(error.get("type") or "未知错误")
+    error_type = str(error.get("type") or "")
     reason = str(error.get("error") or "").strip()
-    if not reason:
-        reason = ("处理超时，未取得完整结果。" if "Timeout" in error_type
-                  else "未记录具体错误信息，请查看本轮运行记录。")
+    if not reason and "Timeout" in error_type:
+        reason = "处理超时，未取得完整结果。"
     stages = {
         "run.start": "准备请求", "model.request": "等待模型完整响应",
         "model.response": "处理模型响应", "tool.call": "执行工具",
@@ -98,11 +97,14 @@ def failure_summary(trace):
     }
     stage_event = next((e for e in reversed(events) if e["kind"] in stages
                         and (e["kind"] != "output.message" or e["data"].get("kind") == "final")), None)
-    stage = stages[stage_event["kind"]] if stage_event else "未记录"
+    stage = stages[stage_event["kind"]] if stage_event else ""
     if stage_event and stage_event["kind"] == "tool.call":
-        stage += "（" + str(stage_event["data"].get("function", {}).get("name") or "未知工具") + "）"
-    lines = ["本次AI任务未完成。", "", "错误类型：" + redact_error(error_type)[:100],
-             "错误信息：" + redact_error(reason)[:1200], "失败阶段：" + redact_error(stage)[:200]]
+        name = stage_event["data"].get("function", {}).get("name")
+        if name:
+            stage += "（" + str(name) + "）"
+    lines = ["本次AI任务未完成。", ""]
+    lines.extend(label + redact_error(value)[:limit] for label, value, limit in (
+        ("错误类型：", error_type, 100), ("错误信息：", reason, 1200), ("失败阶段：", stage, 200)) if value)
     if trace.get("duration_ms", 0) > 0:
         lines.append(f"已耗时：{trace['duration_ms'] / 1000:.1f}秒")
     if trace.get("run_id"):

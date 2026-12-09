@@ -28,7 +28,7 @@ def main():
             except NotConfigured:
                 reply = {"ok": False, "error": "缺少登录配置，请检查服务配置"}
             except Exception:
-                reply = {"ok": False, "error": "请求未完成或结果未确认，请检查登录状态后再操作"}
+                reply = {"ok": False, "error": "请求未完成或结果未确认"}
             print(json.dumps(reply, ensure_ascii=False), flush=True)
     finally:
         manager.close()

@@ -25,7 +25,7 @@ from glorybond.agent.tasks import TaskScheduler
 from glorybond.agent.timeouts import application_budget
 from glorybond.agent.tools.application import register_application_tools
 from glorybond.agent.capabilities import Capabilities, Clock, application_prompt, chat_required_tools, load_catalogs, reference_prompt
-from glorybond.agent.provider import DeepSeekModel, remote_model_options
+from glorybond.agent.provider import DEFAULT_CHAT_MAX_TOKENS, DeepSeekModel, remote_model_options
 from glorybond.agent.document_inputs import DeepSeekDocuments, MAX_DOCUMENTS, document_name, read_document_bytes
 from glorybond.agent.media_inputs import MediaReader, MediaLimits, media_settings
 from glorybond.agent.image_inputs import ImageLimits, ImageStore
@@ -184,7 +184,7 @@ def create_app(*, config_path=None):
                 documents=app.state.documents,
                 **model_settings,
                 thinking=config.get("thinking", True),
-                max_tokens=config.get("max_tokens", 4096),
+                max_tokens=config.get("max_tokens", DEFAULT_CHAT_MAX_TOKENS),
                 image_store=image_store,
             )
             registry = DiagnosticToolRegistry(redactor=lambda value: redact_error(state_bridge.redact(bridge.redact(value))))
@@ -214,7 +214,7 @@ def create_app(*, config_path=None):
             reply_model = DeepSeekModel(
                 **model_settings,
                 thinking=config.get("thinking", True),
-                max_tokens=config.get("max_tokens", 4096),
+                max_tokens=config.get("max_tokens", DEFAULT_CHAT_MAX_TOKENS),
                 response_format={"type": "json_object"},
             )
             app.state.roles = roles

@@ -225,7 +225,7 @@ def extract_webpage(raw: bytes, content_type: str, base_url="", max_links=20):
     if not text:
         selected, text = document.root, _render(document.root)
     if not text:
-        raise PageError("未提取到有效正文，页面可能需要登录或动态加载")
+        raise PageError("未提取到有效正文")
     # Keep visible links throughout the page, including sidebars/navigation.
     # Prose extraction must not hide a potential source from the model.
     entries, work = [], [document.root]

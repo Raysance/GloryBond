@@ -93,6 +93,20 @@ class ErrorReportTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(message, report)
         self.assertIn("HTTP 403", report)
 
+    def test_unknown_causes_are_omitted_and_known_failures_remain_literal(self):
+        for error, fact in ((ConnectionError(), "连接失败"), (TimeoutError(), "操作超时")):
+            report = errors.build_report(error, operation="查询", report_id="test")[0]
+            self.assertIn(fact, report)
+            for speculation in ("可能", "代理", "服务响应", "尚未确认"):
+                self.assertNotIn(speculation, report)
+        report = errors.build_report(RuntimeError(), operation="查询", report_id="test")[0]
+        self.assertEqual(report.splitlines()[1][:3], "时间：")
+        from glorybond.apps.qq.agent.trace import failure_summary
+        summary = failure_summary({"events": [{"kind": "run.error", "data": {"type": "RuntimeError"}}]})
+        self.assertIn("RuntimeError", summary)
+        for omitted in ("错误信息：", "失败阶段：", "未记录", "未知", "可能"):
+            self.assertNotIn(omitted, summary)
+
     def test_group_traceback_keeps_chain_and_last_frames_but_log_is_complete(self):
         namespace = {}
         filename = str(errors._PROJECT_ROOT / 'src/glorybond/failure_fixture.py')

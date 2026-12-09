@@ -356,7 +356,7 @@ def expand_semantic_views(sql, query_scope=None, player_bindings=None):
                 continue
             name = source.name
             model_relations.add(name)
-            if name not in {"chat_player_battles", "chat_player_equipment", "chat_player_battle_roster"}:
+            if name not in {"chat_player_battles", "chat_player_equipment", "chat_player_battle_roster", "chat_player_battle_source"}:
                 continue
             values = None
             where = model_scope.expression.args.get("where")
@@ -382,7 +382,7 @@ def expand_semantic_views(sql, query_scope=None, player_bindings=None):
     aliases = {}
     reserved = {node.alias.lower() for node in tree.find_all(exp.CTE)}
     scoped_battles = any(table.db == "hok" and table.name in {
-        "chat_player_battles", "chat_player_equipment", "chat_player_battle_roster"
+        "chat_player_battles", "chat_player_equipment", "chat_player_battle_roster", "chat_player_battle_source"
     } for table in tree.find_all(exp.Table))
     definitions = dict(CONTEXT["definitions"])
     if "chat_configured_players" in definitions:
@@ -415,7 +415,7 @@ def expand_semantic_views(sql, query_scope=None, player_bindings=None):
                     if query_scope is not None:
                         # Bound the shared recorded perspectives before using
                         # them to project configured participants into matches.
-                        scope_name = ("chat_player_battles" if scoped_battles and name == "chat_recorded_battle_source"
+                        scope_name = ("chat_player_battles" if (name == "chat_player_battle_source" and name in model_relations) or scoped_battles and name == "chat_recorded_battle_source"
                                       else name)
                         tables = {key: value for catalog_name in ("hok_sql", "power_sql")
                                   for key, value in CONTEXT["catalogs"].get(catalog_name, {}).get("tables", {}).items()}
@@ -453,7 +453,7 @@ def expand_semantic_views(sql, query_scope=None, player_bindings=None):
             return False
 
         readers = {name for name in model_relations if reads_facts(name)}
-        if readers and readers <= {"chat_player_battles", "chat_player_equipment"}:
+        if readers and readers <= {"chat_player_battles", "chat_player_equipment", "chat_player_battle_source"}:
             selections = [selection for name in sorted(readers)
                           for selection in player_filters.get(name, [None])]
             # Filter the union's output before MATERIALIZED, keeping its
@@ -477,7 +477,7 @@ def expand_semantic_views(sql, query_scope=None, player_bindings=None):
     return tree.sql(dialect="postgres")
 
 
-def analyze(args):
+def analyze(args, *, row_transform=None):
     domain = args["domain"]
     catalog_name = {"game": "hok_sql", "power": "power_sql", "chat": "chat_sql"}.get(domain)
     if catalog_name is None:
@@ -548,6 +548,8 @@ def analyze(args):
                                 truncated = True
                                 break
                             bounded.append(clean)
+                        if row_transform is not None:
+                            bounded = row_transform(conn, bounded, columns, query_scope, player_bindings)
                         results.append(
                             {
                                 "ok": True,
@@ -576,6 +578,93 @@ def analyze(args):
             "coverage": {"source": "postgresql_archive", "missing_records_mean_no_activity": False},
             "notice": "结果只覆盖查询范围内已归档记录。缺失、空结果或最后一条记录的时间，"
                       "不代表之后没有对局、没有上线或现实中没有发生；不能把归档边界写成活动停止时间。"}
+
+
+def battle_list_rows(conn, rows, columns, scope, bindings):
+    """Hydrate selected perspectives from trusted archive fields, never model cells."""
+    from glorybond.features.game.battle_lists import selected_battles, pack_battle_list
+
+    selected = selected_battles(rows, columns)
+    if not selected:
+        return []
+    # This internal relation remains outside the model SQL catalogue. Its
+    # narrow page projection uses the same compiled identity and scope rules.
+    sql = parse_one("""SELECT player_key, game_seq, role_id, game_time_epoch,
+        hero_name, map_name, kill_count, death_count, assist_count, result,
+        game_grade, duration_seconds, record_source, params, others,
+        participant_payload -> 'basicInfo' ->> 'roleName' AS nickname,
+        participant_payload -> 'battleStats' ->> 'mvp' AS mvp,
+        battle_payload IS NOT NULL AS detail_saved
+        FROM hok.chat_player_battle_source""", read="postgres")
+    sql = sql.where(exp.column("player_key").isin(*[exp.convert(key) for key in dict.fromkeys(key for key, _ in selected)]))
+    sql = sql.where(exp.or_(*[exp.and_(
+        exp.column("player_key").eq(exp.convert(key)),
+        exp.column("game_seq").eq(exp.convert(seq))) for key, seq in selected]))
+    compiled = expand_semantic_views(sql.sql(dialect="postgres"), scope, bindings)
+    with conn.cursor() as cur:
+        cur.execute(compiled)
+        canonical = cur.fetchall()
+    return pack_battle_list(selected, canonical)
+
+
+def create_battle_list(args):
+    if "game.read" not in args.get("principal", {}).get("scopes", []):
+        raise PermissionError("请求没有游戏数据读取权限")
+    title = args.get("title")
+    if not isinstance(title, str) or not 1 <= len(title.strip()) <= 160:
+        raise ValueError("战绩列表标题须为1至160字")
+    data = analyze({**args, "domain": "game", "scope": args.get("scope", {}),
+                    "queries": [args["query"]]}, row_transform=battle_list_rows)
+    observation = data["observations"][0]
+    if not observation["ok"]:
+        return {"ok": False, "error": observation["error"], "code": "BATTLE_LIST_QUERY_FAILED",
+                "error_details": observation.get("error_details")}
+    rows = observation["rows"]
+    count, games = len(rows), len({row["GameSeq"] for row in rows})
+    result = {"ok": True, "url": None, "title": title.strip(), "row_count": count,
+              "match_count": games, "truncated": observation["truncated"],
+              "scope": data["scope"], "coverage": data["coverage"],
+              "catalog_version": data["catalog_version"],
+              "reference_version": data.get("reference_version")}
+    if not rows:
+        return {**result, "notice": "未找到符合条件的已归档战绩，未生成链接。"}
+    notice = f"{games}局对局，{count}条玩家视角；统计按列表中的玩家视角计算。"
+    if observation["truncated"]:
+        notice += "结果达到查询上限，仅展示已返回部分；可缩小范围后生成新列表。"
+    notice += "仅包含已归档记录。"
+    notice += "卡片时间沿用对局结束时间。"
+    if data["scope"].get("time_basis") == "calendar":
+        notice += "筛选范围按开局时间计算。"
+    from glorybond.storage.files import publish_web_battle_list
+    directory = Path(CONTEXT["env"].get("HOK_FILE_TRANSFER_DIR") or CONTEXT["root"] / "file_transfer")
+    if not directory.is_absolute():
+        directory = CONTEXT["root"] / directory
+    ttl = int(CONTEXT["cfg"]["Redis"]["REDIS_TEXT_EXPIRE_SECONDS"])
+    publication = publish_web_battle_list(rows, {"Description": title.strip(), "Notice": notice},
+        store=CONTEXT["store"], directory=directory,
+        server_domain=CONTEXT["cfg"]["WebService"]["server_domain"], ttl=ttl)
+    return {**result, **publication, "notice": notice}
+
+
+def read_battle_analysis(args):
+    if "game.read" not in args.get("principal", {}).get("scopes", []):
+        raise PermissionError("请求没有游戏数据读取权限")
+    value = args.get("game_seq")
+    if not isinstance(value, str) or not re.fullmatch(r"[1-9][0-9]{0,18}", value) or int(value) >= 2 ** 63:
+        raise ValueError("无效对局sequence")
+    from glorybond.storage.battle_analysis import read_saved_analysis
+    from glorybond.features.game.battle_review import compact_battle_analysis
+    saved = read_saved_analysis(int(value), as_of=args.get("as_of", time.time()))
+    if saved is None:
+        return {"game_seq": value, "status": "not_collected", "notice": "尚未采集该局复盘；不补采，不代表没有局内事件。"}
+    if saved["status"] == "empty" or not saved["payload"]:
+        return {"game_seq": value, "status": "empty", "notice": "已采集，但营地返回空复盘。"}
+    epoch = saved.get("game_start_time_epoch")
+    started_at = datetime.datetime.fromtimestamp(epoch, datetime.timezone(datetime.timedelta(hours=8))).isoformat() if epoch else None
+    return {"game_seq": value, "status": "ok", "source": "archived_camp_battle_analysis",
+            "game_started_at": started_at,
+            "captured_at": json_default(saved["captured_at"]),
+            **compact_battle_analysis(saved["payload"], saved.get("detail"))}
 
 
 def search_history(args):
@@ -970,6 +1059,8 @@ def dispatch(args):
         raise ValueError("invalid session")
     if op == "analyze":
         return analyze(args)
+    if op == "create_battle_list":
+        return create_battle_list(args)
     if op == "search_history":
         return search_history(args)
     if op == "recent_history":

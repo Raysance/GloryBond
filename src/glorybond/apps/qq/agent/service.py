@@ -24,7 +24,7 @@ from glorybond.agent.image_inputs import ImageLimits, ImageStore
 from glorybond.agent.media_inputs import MediaReader, MediaLimits, media_settings
 from glorybond.apps.qq.agent.media import read_qq_media
 from glorybond.agent.local_logs import LocalEventLog
-from glorybond.agent.provider import DeepSeekModel, remote_model_options
+from glorybond.agent.provider import DEFAULT_CHAT_MAX_TOKENS, DeepSeekModel, remote_model_options
 from glorybond.agent.remote import ProcessBridge, RemoteState
 from glorybond.agent.replies import ReplyComposer, ReplyPolicy
 from glorybond.agent.roleplay import RoleplayService
@@ -187,7 +187,7 @@ class QQAgentService:
                     "api_key": remote["private"]["api_key"], "base_url": self.public["base_url"],
                     "model": self.public["model"], "thinking": self.config.get("thinking", True),
                     "proxy_url": self.public.get("proxy_url", ""),
-                    "max_tokens": self.config.get("max_tokens", 4096),
+                    "max_tokens": self.config.get("max_tokens", DEFAULT_CHAT_MAX_TOKENS),
                     "vision_model": (self.public.get('model_options', {}).get('vision') or {}).get('model')
                                     or self.config.get("vision_model") or self.public["model"],
                     "image_store": self.image_store,
