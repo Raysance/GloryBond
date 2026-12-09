@@ -1,4 +1,4 @@
-"""One immutable raw Camp report per match, protected across archive workers."""
+"""Persistent, paced Camp report queue and immutable raw reports."""
 
 from contextlib import contextmanager
 from importlib.resources import files
@@ -6,38 +6,76 @@ from importlib.resources import files
 from glorybond.storage import database
 
 
+_NEXT_SLOT = """UPDATE hok.battle_analysis_pacing SET next_attempt_at =
+    date_bin(interval '5 minutes', clock_timestamp(), timestamptz '2000-01-01 00:00:00+00')
+    + interval '5 minutes'"""
+
+
 def ensure_schema():
     database.execute_schema(files("glorybond.storage").joinpath("sql/battle_analysis.sql").read_text())
 
 
-@contextmanager
-def pending_analysis(game_seq):
-    """Yield a private writer only for an unarchived, unlocked match.
+def enqueue_analysis(*, game_seq, snapshot_date, player_id, game_server_id, relay_server_id):
+    """A completed/failed/queued match is never implicitly requested again."""
+    with database._connect() as connection, connection.cursor() as cursor:
+        cursor.execute("""INSERT INTO hok.battle_analysis_queue
+            (game_seq, snapshot_date, player_id, game_server_id, relay_server_id)
+            SELECT %s, %s, %s, %s, %s
+            WHERE NOT EXISTS (SELECT 1 FROM hok.battle_analyses WHERE game_seq = %s)
+            ON CONFLICT (game_seq) DO NOTHING""",
+            (game_seq, snapshot_date, str(player_id), str(game_server_id), str(relay_server_id), game_seq))
+        queued = cursor.rowcount == 1
+    return queued
 
-    Keep the transaction lock until the single request and save finish. An error
-    rolls back without recording a successful response; closing the connection
-    releases the lock. Hash collisions merely skip a concurrently busy match.
+
+@contextmanager
+def next_analysis():
+    """Reserve one wall-clock five-minute slot, then finish at most one match.
+
+    A dedicated connection holds a session lock across the reservation commit
+    and remote request. Closing it releases the lock, including after rollback
+    or process loss. The committed slot survives failed writes and restarts;
+    unfinished work remains pending, while reported API failures are terminal.
     """
     with database._connect() as connection, connection.cursor() as cursor:
-        cursor.execute("""SELECT pg_try_advisory_xact_lock(
-            hashtext('glorybond.battle_analysis'), hashtext(%s)) AS acquired""", (str(game_seq),))
+        cursor.execute("SELECT pg_try_advisory_lock(hashtext('glorybond.battle_analysis_queue'), 0) AS acquired")
         if not cursor.fetchone()["acquired"]:
             yield None
             return
-        cursor.execute("SELECT 1 FROM hok.battle_analyses WHERE game_seq = %s", (game_seq,))
-        if cursor.fetchone() is not None:
+        # Also handles a report saved by an explicit maintenance operation.
+        cursor.execute("""DELETE FROM hok.battle_analysis_queue q
+            USING hok.battle_analyses a WHERE q.game_seq = a.game_seq""")
+        cursor.execute("""SELECT q.* FROM hok.battle_analysis_queue q
+            CROSS JOIN hok.battle_analysis_pacing p
+            WHERE q.status = 'pending' AND p.next_attempt_at <= clock_timestamp()
+            ORDER BY q.queued_at, q.game_seq LIMIT 1 FOR UPDATE OF q""")
+        job = cursor.fetchone()
+        if job is None:
             yield None
             return
+        cursor.execute(_NEXT_SLOT)
+        cursor.execute("""UPDATE hok.battle_analysis_queue
+            SET attempted_at = clock_timestamp() WHERE game_seq = %s""", (job["game_seq"],))
+        connection.commit()
 
-        def save(payload, *, snapshot_date, player_id, game_server_id, relay_server_id):
-            if not isinstance(payload, (dict, list)):
-                raise ValueError("营地回顾响应须为 JSON 对象或数组")
-            cursor.execute("""INSERT INTO hok.battle_analyses
-                (game_seq, snapshot_date, player_id, game_server_id, relay_server_id, status, payload)
-                VALUES (%s, %s, %s, %s, %s, %s, %s)
-                ON CONFLICT (game_seq) DO NOTHING""",
-                (game_seq, snapshot_date, str(player_id), str(game_server_id), str(relay_server_id),
-                 "ok" if payload else "empty", database._jsonb(payload)))
-            return cursor.rowcount == 1
+        def finish(*, payload=None, error=None):
+            if error is not None:
+                # Keep only diagnostic types/codes, never remote response bodies.
+                cursor.execute("""UPDATE hok.battle_analysis_queue
+                    SET status = 'failed', error_type = %s, error_code = %s
+                    WHERE game_seq = %s""",
+                    (type(error).__name__, str(getattr(error, "code", ""))[:64], job["game_seq"]))
+            else:
+                if not isinstance(payload, (dict, list)):
+                    raise ValueError("营地回顾响应须为 JSON 对象或数组")
+                cursor.execute("""INSERT INTO hok.battle_analyses
+                    (game_seq, snapshot_date, player_id, game_server_id, relay_server_id, status, payload)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (game_seq) DO NOTHING""",
+                    (job["game_seq"], job["snapshot_date"], job["player_id"], job["game_server_id"],
+                     job["relay_server_id"], "ok" if payload else "empty", database._jsonb(payload)))
+                cursor.execute("DELETE FROM hok.battle_analysis_queue WHERE game_seq = %s", (job["game_seq"],))
+            # An overrun must not trigger a catch-up request in its finishing slot.
+            cursor.execute(_NEXT_SLOT)
 
-        yield save
+        yield job, finish

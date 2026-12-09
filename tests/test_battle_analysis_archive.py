@@ -1,4 +1,4 @@
-"""Daily report collection is bounded, deduplicated and independent of gameplay exports."""
+"""Daily enqueueing is independent; one paced worker request preserves raw data."""
 
 from contextlib import contextmanager
 from datetime import date
@@ -15,76 +15,57 @@ def battle(game_seq=99, **extra):
     return dict(GameSeq=game_seq, Params=dict(gameseq=str(game_seq), gameSvrId="server", relaySvrId="relay"), **extra)
 
 
-def detail(**extra):
+def detail():
     return dict(head={"playerId": "detail-player", "roleId": "different-role"},
-                battle={"gameType": 4, "mapName": "排位赛"}, **extra)
+                battle={"gameType": 4, "mapName": "排位赛"})
+
+
+def job():
+    return dict(game_seq=99, snapshot_date=date(2026, 12, 8), player_id="detail-player",
+                game_server_id="server", relay_server_id="relay")
 
 
 class DailyAnalysisTests(unittest.TestCase):
     def setUp(self):
-        self.saved = []
-        self.existing = set()
-
-        @contextmanager
-        def pending(game_seq):
-            if game_seq in self.existing:
-                yield None
-            else:
-                def save(payload, **metadata):
-                    self.saved.append((game_seq, payload, metadata))
-                    self.existing.add(game_seq)
-                    return True
-                yield save
-
         for obj, name, kwargs in (
             (COLLECTOR.store, "ensure_schema", {}),
-            (COLLECTOR.store, "pending_analysis", {"side_effect": pending}),
+            (COLLECTOR.store, "enqueue_analysis", {"return_value": True}),
             (COLLECTOR.files, "read_battle_detail", {"return_value": detail()}),
-            (COLLECTOR.camp, "get_battle_analysis", {"return_value": {"newGameReport": 0, "unknown": [None, 0]}}),
+            (COLLECTOR.camp, "get_battle_analysis", {}),
         ):
             patcher = patch.object(obj, name, **kwargs)
             setattr(self, name, patcher.start())
             self.addCleanup(patcher.stop)
 
     def collect(self, *players, on_error=None):
-        return COLLECTOR.collect_daily_analyses(list(players), "2026-12-08", on_error=on_error)
+        result = COLLECTOR.enqueue_daily_analyses(list(players), "2026-12-08", on_error=on_error)
+        self.get_battle_analysis.assert_not_called()
+        return result
 
-    def test_shared_match_uses_detail_player_identity_once_and_preserves_raw_response(self):
+    def test_shared_match_queues_once_with_saved_detail_identity_and_no_request(self):
         result = self.collect({"roleid": "role-one", "details": [battle()]},
                               {"roleid": "role-two", "details": [battle()]})
-        self.assertEqual(result["saved"], 1)
-        self.get_battle_analysis.assert_called_once_with(
-            COLLECTOR.camp.session_path(COLLECTOR.data_root), player_id="detail-player", game_seq="99",
-            game_server_id="server", relay_server_id="relay")
-        self.assertEqual(self.saved[0][1], {"newGameReport": 0, "unknown": [None, 0]})
-        self.assertEqual(self.saved[0][2]["snapshot_date"], date(2026, 12, 8))
-        self.collect({"details": [battle()]})
-        self.get_battle_analysis.assert_called_once()
+        self.assertEqual(result["queued"], 1)
+        self.enqueue_analysis.assert_called_once_with(snapshot_date=date(2026, 12, 8),
+            player_id="detail-player", game_seq="99", game_server_id="server", relay_server_id="relay")
+        self.enqueue_analysis.return_value = False
+        self.assertEqual(self.collect({"details": [battle()]})["existing"], 1)
 
-    def test_failed_match_is_not_retried_for_another_player_and_other_matches_continue(self):
-        error = TimeoutError("request failed")
-        self.get_battle_analysis.side_effect = [error, {"reportData": {}}]
+    def test_enqueue_failure_does_not_prevent_other_matches_or_repeat_shared_match(self):
+        error = RuntimeError("storage failed")
+        self.enqueue_analysis.side_effect = [error, True]
         report = Mock()
         result = self.collect({"details": [battle(), battle(100)]}, {"details": [battle()]}, on_error=report)
-        self.assertEqual((result["saved"], result["failed"]), (1, 1))
-        self.assertEqual(self.get_battle_analysis.call_count, 2)
-        self.assertEqual([row[0] for row in self.saved], [100])
+        self.assertEqual((result["queued"], result["failed"]), (1, 1))
+        self.assertEqual(self.enqueue_analysis.call_count, 2)
         report.assert_called_once_with(error)
 
-    def test_empty_success_is_saved_and_never_presented_as_a_complete_report(self):
-        for raw in ({}, []):
-            self.get_battle_analysis.return_value = raw
-            seq = 100 + len(self.saved)
-            result = self.collect({"details": [battle(seq)]})
-            self.assertEqual((result["saved"], result["empty"]), (1, 1))
-            self.assertEqual(self.saved[-1][1], raw)
-
-    def test_missing_details_and_non_5v5_skip_without_remote_or_detail_fetch(self):
+    def test_missing_details_and_non_5v5_skip_without_requests(self):
         self.read_battle_detail.side_effect = [FileNotFoundError(),
             {"battle": {"gameType": 14, "mapName": "2v2巅峰赛"}}]
         result = self.collect({"details": [battle(-1), battle(98, Source="player_client"), battle(), battle(100)]})
         self.assertEqual((result["missing_detail"], result["unsupported"]), (1, 1))
-        self.get_battle_analysis.assert_not_called()
+        self.enqueue_analysis.assert_not_called()
 
     def test_unknown_modes_require_both_complete_five_player_sides(self):
         for red, blue, expected in ((5, 5, True), (4, 5, False), (10, 10, False)):
@@ -93,72 +74,125 @@ class DailyAnalysisTests(unittest.TestCase):
             self.assertEqual(COLLECTOR._is_five_vs_five(value), expected)
         self.assertTrue(COLLECTOR._is_five_vs_five(detail()))
 
-    def test_missing_player_id_or_mismatched_match_never_uses_role_or_user_identity(self):
-        report = Mock()
+    def test_missing_identity_and_mismatched_match_do_not_enqueue(self):
         self.read_battle_detail.return_value = {"head": {"roleId": "role", "userId": "user"},
                                                 "battle": {"gameType": 4}}
-        self.assertEqual(self.collect({"details": [battle()]}, on_error=report)["failed"], 1)
+        self.assertEqual(self.collect({"details": [battle()]})["failed"], 1)
         self.read_battle_detail.return_value = detail()
         row = battle(); row["Params"]["gameseq"] = "other"
-        self.assertEqual(self.collect({"details": [row]}, on_error=report)["failed"], 1)
-        self.get_battle_analysis.assert_not_called()
+        self.assertEqual(self.collect({"details": [row]})["failed"], 1)
+        self.enqueue_analysis.assert_not_called()
 
-    def test_schema_failure_stops_before_network_and_empty_batch_has_no_io(self):
+    def test_empty_batch_has_no_io_and_schema_failure_prevents_enqueue(self):
         self.collect({"details": []})
         self.ensure_schema.assert_not_called()
         self.ensure_schema.side_effect = RuntimeError("database unavailable")
         with self.assertRaisesRegex(RuntimeError, "database unavailable"):
             self.collect({"details": [battle()]})
-        self.get_battle_analysis.assert_not_called()
+        self.enqueue_analysis.assert_not_called()
 
-    def test_commit_failure_is_not_counted_as_saved(self):
-        @contextmanager
-        def failed_commit(game_seq):
-            yield Mock(return_value=True)
-            raise RuntimeError("commit failed")
 
-        self.pending_analysis.side_effect = failed_commit
+class AnalysisTickTests(unittest.TestCase):
+    def run_tick(self, payload=None, error=None, idle=False, commit_error=False):
+        finish = Mock()
         report = Mock()
-        result = self.collect({"details": [battle()]}, on_error=report)
-        self.assertEqual((result["saved"], result["failed"]), (0, 1))
+
+        @contextmanager
+        def claim():
+            yield None if idle else (job(), finish)
+            if commit_error:
+                raise RuntimeError("commit failed")
+
+        with patch.object(COLLECTOR.store, "ensure_schema"), \
+             patch.object(COLLECTOR.store, "next_analysis", side_effect=claim), \
+             patch.object(COLLECTOR.camp, "get_battle_analysis", return_value=payload, side_effect=error) as fetch:
+            if commit_error:
+                with self.assertRaisesRegex(RuntimeError, "commit failed"):
+                    COLLECTOR.collect_next_analysis(on_error=report)
+                report.assert_not_called()
+                return
+            result = COLLECTOR.collect_next_analysis(on_error=report)
+        return result, fetch, finish, report
+
+    def test_idle_never_calls_camp(self):
+        result, fetch, finish, _ = self.run_tick(idle=True)
+        self.assertEqual(result, {"status": "idle"})
+        fetch.assert_not_called(); finish.assert_not_called()
+
+    def test_one_request_and_raw_empty_or_unknown_fields_preserved(self):
+        for payload in ({}, [], {"future": [None, 0, False]}):
+            result, fetch, finish, report = self.run_tick(payload=payload)
+            self.assertEqual(result["status"], "saved" if payload else "empty")
+            request = job(); request.pop("snapshot_date")
+            fetch.assert_called_once_with(COLLECTOR.camp.session_path(COLLECTOR.data_root), **request)
+            finish.assert_called_once_with(payload=payload)
+            report.assert_not_called()
+
+    def test_rate_limit_records_failure_without_requesting_next_match_or_retrying(self):
+        error = COLLECTOR.camp.CampError(-30107, "操作频繁")
+        result, fetch, finish, report = self.run_tick(error=error)
+        self.assertEqual(result["status"], "failed")
+        fetch.assert_called_once(); finish.assert_called_once_with(error=error)
+        report.assert_called_once_with(error)
+
+    def test_database_commit_failure_is_not_reported_as_saved(self):
+        self.run_tick(payload={"reportData": {}}, commit_error=True)
+
+    def test_malformed_response_is_terminal_instead_of_blocking_queue_forever(self):
+        result, fetch, finish, report = self.run_tick(payload=None)
+        self.assertEqual(result["status"], "failed")
+        fetch.assert_called_once()
+        self.assertIsInstance(finish.call_args.kwargs["error"], ValueError)
         report.assert_called_once()
 
 
 class AnalysisStorageTests(unittest.TestCase):
     def setUp(self):
-        connection = MagicMock()
-        self.connection = connection
-        self.cursor = connection.__enter__.return_value.cursor.return_value.__enter__.return_value
-        patcher = patch.object(STORE.database, "_connect", return_value=connection)
+        self.connection = MagicMock()
+        self.active = self.connection.__enter__.return_value
+        self.cursor = self.active.cursor.return_value.__enter__.return_value
+        patcher = patch.object(STORE.database, "_connect", return_value=self.connection)
         patcher.start(); self.addCleanup(patcher.stop)
 
-    def test_existing_or_locked_matches_never_yield_a_writer(self):
-        for responses in ([{"acquired": False}], [{"acquired": True}, {"exists": 1}]):
+    def test_busy_or_empty_queue_does_not_reserve_or_yield_request(self):
+        for responses in ([{"acquired": False}], [{"acquired": True}, None]):
             self.cursor.fetchone.side_effect = responses
-            with STORE.pending_analysis(99) as save:
-                self.assertIsNone(save)
-        self.assertFalse(any("INSERT" in call.args[0] for call in self.cursor.execute.call_args_list))
+            with STORE.next_analysis() as work:
+                self.assertIsNone(work)
+        self.active.commit.assert_not_called()
 
-    def test_parameterized_insert_keeps_raw_nulls_and_marks_empty_success(self):
-        for payload, status in (({"future": [None, 0, False]}, "ok"), ({}, "empty"), ([], "empty")):
-            self.cursor.fetchone.side_effect = [{"acquired": True}, None]
-            self.cursor.rowcount = 1
-            with STORE.pending_analysis(99) as save:
-                self.assertTrue(save(payload, snapshot_date=date(2026, 12, 8), player_id="detail-player",
-                                     game_server_id="server", relay_server_id="relay"))
-            statement, params = self.cursor.execute.call_args.args
-            self.assertIn("ON CONFLICT (game_seq) DO NOTHING", statement)
-            self.assertEqual(params[-2], status)
-            self.assertEqual(params[-1].obj, payload)
+    def test_slot_is_committed_before_request_and_failure_has_no_raw_body(self):
+        self.cursor.fetchone.side_effect = [{"acquired": True}, job()]
+        with STORE.next_analysis() as work:
+            self.active.commit.assert_called_once()
+            error = COLLECTOR.camp.CampError(-30107, "private response")
+            work[1](error=error)
+        statements = self.cursor.execute.call_args_list
+        failure = next(c for c in statements if "SET status = 'failed'" in c.args[0])
+        self.assertEqual(failure.args[1], ("CampError", "-30107", 99))
+        self.assertNotIn("private response", str(statements))
+        self.assertFalse(any("INSERT INTO hok.battle_analyses" in c.args[0] for c in statements))
 
-    def test_network_exception_reaches_connection_context_for_rollback(self):
-        self.cursor.fetchone.side_effect = [{"acquired": True}, None]
-        error = TimeoutError("request failed")
-        with self.assertRaises(TimeoutError):
-            with STORE.pending_analysis(99):
+    def test_success_keeps_raw_payload_and_removes_queue_only_in_save_transaction(self):
+        for payload, status in (({"future": [None, 0, False]}, "ok"), ({}, "empty")):
+            self.cursor.execute.reset_mock()
+            self.cursor.fetchone.side_effect = [{"acquired": True}, job()]
+            with STORE.next_analysis() as work:
+                work[1](payload=payload)
+            calls = self.cursor.execute.call_args_list
+            insert = next(c for c in calls if "INSERT INTO hok.battle_analyses" in c.args[0])
+            self.assertEqual(insert.args[1][-2], status)
+            self.assertEqual(insert.args[1][-1].obj, payload)
+            self.assertTrue(any("DELETE FROM hok.battle_analysis_queue WHERE" in c.args[0] for c in calls))
+
+    def test_crash_rolls_back_unfinished_save_but_reservation_was_committed(self):
+        self.cursor.fetchone.side_effect = [{"acquired": True}, job()]
+        error = RuntimeError("worker interrupted")
+        with self.assertRaises(RuntimeError):
+            with STORE.next_analysis():
                 raise error
+        self.active.commit.assert_called_once()
         self.assertIs(self.connection.__exit__.call_args.args[1], error)
-        self.assertFalse(any("INSERT" in call.args[0] for call in self.cursor.execute.call_args_list))
 
 
 if __name__ == "__main__":

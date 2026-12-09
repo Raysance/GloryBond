@@ -62,6 +62,34 @@ class SteamScheduleTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(set(finished), {"archive", "steam"})
 
 
+class AnalysisScheduleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_five_minute_single_worker_has_no_catchup_or_startup_call(self):
+        facade = import_project_module("glorybond.features.facade")
+        source = ast.parse(Path("src/glorybond/apps/qq/scheduler.py").read_text())
+        node = next(n for n in source.body if isinstance(n, ast.AsyncFunctionDef)
+                    and n.name == "battle_analysis_archive")
+        schedule = node.decorator_list[0]
+        self.assertEqual(ast.literal_eval(schedule.args[0]), "cron")
+        options = {kw.arg: ast.literal_eval(kw.value) for kw in schedule.keywords}
+        self.assertEqual(options["minute"], "*/5")
+        self.assertEqual(options["second"], 0)
+        self.assertEqual(options["max_instances"], 1)
+        self.assertTrue(options["coalesce"])
+        self.assertEqual(len(node.decorator_list), 1)
+        node.decorator_list = []
+        scope = {"asyncio": asyncio, "report_exception": Mock(), "log_message": Mock()}
+        exec(compile(ast.Module(body=[node], type_ignores=[]), "analysis_schedule", "exec"), scope)
+        with patch.object(facade, "collect_next_battle_analysis", return_value={"status": "idle"}) as collect:
+            await scope["battle_analysis_archive"]()
+            collect.assert_called_once()
+        scope["log_message"].assert_not_called()
+        error = RuntimeError("database unavailable")
+        with patch.object(facade, "collect_next_battle_analysis", side_effect=error) as collect:
+            await scope["battle_analysis_archive"]()
+            collect.assert_called_once()
+        scope["report_exception"].assert_called_once_with(error, operation="对局回顾队列采集", partial=True)
+
+
 class ArchiveErrorsTests(unittest.TestCase):
     def run_archive(self, users, outcomes, *, analysis_error=None):
         facade = import_project_module("glorybond.features.facade")
@@ -75,7 +103,7 @@ class ArchiveErrorsTests(unittest.TestCase):
              patch.object(files, "daily_history_path", return_value="archive.json"), \
              patch.object(files, "personal_history_path", return_value="personal.json"), \
              patch.object(files, "writerl") as write, \
-             patch.object(facade, "collect_battle_analyses") as collect:
+             patch.object(facade, "enqueue_battle_analyses") as collect:
             def archive_analysis(gameinfo, snapshot_date, *, on_error):
                 write.assert_called_once()
                 self.assertEqual(gameinfo, write.call_args.args[1])
@@ -106,4 +134,4 @@ class ArchiveErrorsTests(unittest.TestCase):
         scope, fetch, write = self.run_archive({"one": 1}, [{"key": "one"}], analysis_error=error)
         fetch.assert_called_once()
         self.assertEqual(write.call_args.args[1], [{"key": "one"}])
-        scope["report_exception"].assert_called_once_with(error, operation="每日对局回顾归档", partial=True)
+        scope["report_exception"].assert_called_once_with(error, operation="每日对局回顾入队", partial=True)

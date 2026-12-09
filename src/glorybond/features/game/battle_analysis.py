@@ -1,4 +1,4 @@
-"""Archive reports for the matches in one completed daily export, without backfill."""
+"""Queue a completed daily export, then collect one report per paced tick."""
 
 from datetime import date
 import re
@@ -18,10 +18,10 @@ def _is_five_vs_five(detail):
     return str(battle.get("gameType")) in {"4", "5", "9", "11", "14"}
 
 
-def collect_daily_analyses(gameinfo, snapshot_date, *, on_error=None):
-    """Reuse saved details and make at most one analysis request per batch match."""
+def enqueue_daily_analyses(gameinfo, snapshot_date, *, on_error=None):
+    """Reuse saved details; enqueue this batch without making Camp requests."""
     snapshot_date = date.fromisoformat(str(snapshot_date))
-    result = dict(saved=0, empty=0, existing_or_busy=0, unsupported=0, missing_detail=0, failed=0)
+    result = dict(queued=0, existing=0, unsupported=0, missing_detail=0, failed=0)
     if not any(player.get("details") for player in gameinfo):
         return result
     # A storage outage aborts this additional collector before any Camp request.
@@ -57,20 +57,37 @@ def collect_daily_analyses(gameinfo, snapshot_date, *, on_error=None):
                 if any(request[key] in (None, "", -1, "-1")
                        for key in ("game_server_id", "relay_server_id")):
                     raise ValueError("已保存对局缺少回顾服务器标识")
-                with store.pending_analysis(game_seq) as save:
-                    if save is None:
-                        result["existing_or_busy"] += 1
-                        continue
-                    payload = camp.get_battle_analysis(camp.session_path(data_root), **request)
-                    saved = save(payload, snapshot_date=snapshot_date,
-                                 **{key: value for key, value in request.items() if key != "game_seq"})
-                if saved:
-                    result["saved"] += 1
-                    result["empty"] += int(not payload)
-                else:
-                    result["existing_or_busy"] += 1
+                queued = store.enqueue_analysis(snapshot_date=snapshot_date, **request)
+                result["queued" if queued else "existing"] += 1
             except Exception as error:
                 result["failed"] += 1
                 if on_error:
                     on_error(error)
+    return result
+
+
+def collect_next_analysis(*, on_error=None):
+    """At most one request; the database keeps pacing and pending work on restart."""
+    store.ensure_schema()
+    failure = None
+    result = {"status": "idle"}
+    with store.next_analysis() as work:
+        if work is not None:
+            job, finish = work
+            request = {key: job[key] for key in
+                       ("game_seq", "player_id", "game_server_id", "relay_server_id")}
+            try:
+                payload = camp.get_battle_analysis(camp.session_path(data_root), **request)
+                if not isinstance(payload, (dict, list)):
+                    raise ValueError("营地回顾响应须为 JSON 对象或数组")
+            except Exception as error:
+                finish(error=error)
+                failure = error
+                result = {"status": "failed", "game_seq": job["game_seq"]}
+            else:
+                finish(payload=payload)
+                result = {"status": "empty" if not payload else "saved", "game_seq": job["game_seq"]}
+    # Only report an outcome after its database transaction has committed.
+    if failure is not None and on_error:
+        on_error(failure)
     return result

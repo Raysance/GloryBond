@@ -1187,11 +1187,11 @@
       "code": [
         {
           "path": "src/glorybond/features/game/battle_analysis.py",
-          "symbol": "collect_daily_analyses"
+          "symbol": "enqueue_daily_analyses"
         },
         {
           "path": "src/glorybond/storage/battle_analysis.py",
-          "symbol": "pending_analysis"
+          "symbol": "next_analysis"
         }
       ]
     },

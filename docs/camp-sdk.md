@@ -62,9 +62,13 @@ SDK 新增 `get_battle_winning_trend`、`get_battle_replay` 和 `get_battle_anal
 
 前两项参数与 `get_battle_detail` 相同；完整回顾使用详情 `head.playerId`，不能改用角色 ID 或营地用户 ID。字段与时间单位以私有 SDK 的 [README](https://github.com/Raysance/hok-camp-client#对局走势与完整回顾) 和维护文档为准。SDK 负责协议，宿主接入时仍须经过共享客户端和原有授权，再处理保存及展示。
 
-完整回顾已通过一次用户授权的真实对局读取确认可用；不代表所有模式、历史对局或账号均可获取。凌晨 `dump_today` 在原有战绩导出后，经 `features/game/battle_analysis.py` 获取当批已保存详情的5v5回顾，完整保存到 `hok.battle_analyses.payload`（JSONB）。独立胜率与经济/经验走势接口不随此批次调用，也未新增回放页面。
+完整回顾已通过授权真实对局读取确认可用，不代表所有模式、历史对局或账号均可获取。凌晨 `dump_today` 完成原战绩导出后，经 `features/game/battle_analysis.py#enqueue_daily_analyses` 只登记当批已有详情的5v5对局，不立即请求回顾。
 
-`storage/battle_analysis.py` 通过 `storage/sql/battle_analysis.sql` 幂等初始化表，使用 `game_seq` 主键和事务 advisory lock 避免并发重复。只使用归档详情 `head.playerId` 及该局 `Params`，不另查个人资料或重复下载详情；客户端独有负ID、缺失详情及非5v5跳过。标准5v5模式允许详情缺少部分参赛者，其他模式仅在双方各5人的详情中采集。每局成功原样保存一次；空对象/数组也保留，标记 `empty`，不能当成完整回放。`ok` 仅表示非空业务响应，不保证位置或事件齐全。请求和写入异常均不写成功记录、不在同批重试；其他对局继续，统一回调报告失败。失败没有自动历史补采，若需补采须另行明确安排。首次上线不扫描已存历史，也不立即请求营地。
+待采队列 `hok.battle_analysis_queue` 按 game_seq 唯一，保存业务日、详情 head.playerId 和该局 Params 中的服务器标识。只使用既有详情，不另查个人资料；客户端独有负ID、缺失详情和非5v5跳过。已归档、已排队或已失败的对局不重复入队，不自动补抓历史缺档。
+
+QQ 调度器每小时00/05/10等五分钟刻度调用 `collect_next_analysis`，每次最多处理1局，每天理论上限288局。任务单实例、合并错过触发，超过30秒的过期触发不补跑。数据库专用连接持有会话 advisory lock，发请求前提交 `hok.battle_analysis_pacing` 中的下一五分钟时隙，防止进程重启、多实例及异常回滚造成同一时隙连续请求；请求完成后占用其结束所在时隙，长请求不追赶。关闭连接释放锁，未完成任务仍可在后续时隙继续，空队列不请求营地。
+
+报告原样保存到 `hok.battle_analyses.payload`，成功写入与删除队列任务同事务；已有报告不覆盖。空对象/数组标记 `empty`；`ok` 只表示非空，不保证位置或事件齐全。正常请求失败将队列任务标记 `failed`，仅存错误类型和代码，沿统一出口报告，不自动重试或阻塞其它待采局。数据库写入失败不宣称成功，保留待采任务与已提交时隙。这些表不向模型SQL开放；普通战绩、战局详情、Steam批次及Web查询均保持原流程。SQL定义独立幂等，位于 `storage/sql/battle_analysis.sql`。
 
 归档包含业务日 `snapshot_date`、实际获取时间 `captured_at`、请求所用玩家/区服标识及完整 `payload`。这些标识和响应仅进入私有数据库，模型SQL账号未获新表权限。时间、坐标、阵营和未知字段均保留源值；不删空项、不去重事件、不压缩采样。数据库备份应包含新表。
 

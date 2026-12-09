@@ -52,6 +52,20 @@ async def steam_daily_snapshots():
         report_exception(error, operation="Steam 每日时长采集")
 
 
+@scheduler.scheduled_job("cron", minute="*/5", second=0, id="battle_analysis_archive",
+                         max_instances=1, coalesce=True, misfire_grace_time=30)
+async def battle_analysis_archive():
+    from glorybond.features.facade import collect_next_battle_analysis
+
+    try:
+        result = await asyncio.to_thread(collect_next_battle_analysis,
+            on_error=lambda error: report_exception(error, operation="对局回顾队列采集", partial=True))
+        if result["status"] != "idle":
+            log_message("BATTLE_ANALYSIS_ARCHIVE: " + str(result))
+    except Exception as error:
+        report_exception(error, operation="对局回顾队列采集", partial=True)
+
+
 def _initialize_business_cache_impl():
     """An unavailable legacy API must not unregister the whole QQ plugin."""
     loaders = (
@@ -150,7 +164,7 @@ async def dump_today():
 
 def _dump_today_impl():
     from glorybond.time import time_sul
-    from glorybond.features.facade import wzry_data, collect_battle_analyses
+    from glorybond.features.facade import wzry_data, enqueue_battle_analyses
     from glorybond.storage.files import daily_history_path, personal_history_path, writerl
 
     dump_date=time_sul().strftime("%Y-%m-%d")
@@ -189,11 +203,11 @@ def _dump_today_impl():
     writerl(filename,gameinfo)
     log_message("DUMPEND "+dump_date+".json")
     try:
-        result = collect_battle_analyses(gameinfo, dump_date,
-            on_error=lambda error: report_exception(error, operation="每日对局回顾归档", partial=True))
-        log_message("BATTLE_ANALYSIS_ARCHIVE: " + str(result))
+        result = enqueue_battle_analyses(gameinfo, dump_date,
+            on_error=lambda error: report_exception(error, operation="每日对局回顾入队", partial=True))
+        log_message("BATTLE_ANALYSIS_ENQUEUE: " + str(result))
     except Exception as error:
-        report_exception(error, operation="每日对局回顾归档", partial=True)
+        report_exception(error, operation="每日对局回顾入队", partial=True)
     return
 
 @scheduler.scheduled_job(

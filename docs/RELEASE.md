@@ -1,5 +1,21 @@
 # Unified public repository
 
+## Pace battle-analysis archiving through a persistent queue — 2026-12-09
+
+Daily export now queues its saved 5v5 matches without requesting reports inline.
+A separate QQ scheduler job processes at most one report on each five-minute
+clock boundary. PostgreSQL persists both queued work and the claimed slot;
+a connection-held advisory lock prevents overlapping workers, and missed ticks
+are not replayed as a burst. Successful raw JSONB writes and queue removal are
+atomic. Reported API failures remain recorded without automatic retries, while
+interrupted unfinished work survives restarts. Existing reports remain immutable.
+
+Ordinary match records, battle details, Steam collection and their existing
+schedule remain unchanged. No historical backfill or AI tool is added. Tests cover
+network-free enqueueing, per-tick request limits, identity mapping, empty reports,
+partial failures, and real PostgreSQL concurrency, pacing and rollback using
+synthetic data in disposable schemas.
+
 ## Switchable OpenAI model profile — 2026-11-29
 
 Added an opt-in model profile covering QQ, console, reply formatting, roles,
