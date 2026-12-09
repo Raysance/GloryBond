@@ -61,6 +61,30 @@ class LiveWatchEventTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(ADAPTER,'wzry_watch_frame',return_value={'state':'pending'}):
             self.assertIn('超时',(await WATCH.run_watch_request(prepared))['text'])
 
+    async def test_every_known_reason_is_explained_for_returned_and_raised_unavailability(self):
+        prepared = WATCH.prepare_watch_request(Event('#观战我'))
+        for reason, description in WATCH._WATCH_REASON_TEXT.items():
+            for raised in (False, True):
+                with self.subTest(reason=reason, raised=raised):
+                    raw = {'state': 'unavailable', 'reason': reason, 'private': 'PRIVATE'}
+                    options = ({'side_effect': CampError('watch_unavailable', 'PRIVATE', response=raw)}
+                               if raised else {'return_value': raw})
+                    with patch.object(ADAPTER, 'wzry_watch_frame', **options) as call:
+                        result = await WATCH.run_watch_request(prepared)
+                    call.assert_called_once()
+                    self.assertEqual(result['text'], '【Alice】' + description)
+                    self.assertNotIn('PRIVATE', str(result))
+
+    async def test_unknown_or_missing_reason_is_explicit_without_echoing_raw_fields(self):
+        prepared = WATCH.prepare_watch_request(Event('#观战我'))
+        for reason in (None, 'PRIVATE rtmp://private', ['bad'], {'token': 'PRIVATE'}):
+            error = CampError('watch_unavailable', 'PRIVATE', response={'reason': reason})
+            with patch.object(ADAPTER, 'wzry_watch_frame', side_effect=error):
+                result = await WATCH.run_watch_request(prepared)
+            self.assertIn('未提供可识别的具体原因', result['text'])
+            self.assertNotIn('PRIVATE', str(result))
+            self.assertNotIn('好友', str(result))
+
     async def test_slow_lineup_does_not_block_stream_but_precedes_reply(self):
         prepared = WATCH.prepare_watch_request(Event('#观战我'))
         order = []
@@ -135,6 +159,32 @@ class LiveWatchEventTests(unittest.IsolatedAsyncioTestCase):
             self.assertIs(ADAPTER.wzry_watch_frame(11, 22), raw)
         self.assertEqual(log.call_args.args[0],
                          'WATCH_FRAME_RESULT state=pending reason=stream_wait_timeout reused=False elapsed=25.000')
+        self.assertNotIn('PRIVATE', str(log.call_args))
+
+    def test_error_diagnostic_preserves_known_reason_and_code_without_raw_response(self):
+        for code, reason, expected_code, expected_reason in (
+            ('watch_unavailable', 'unsupported_game_type', 'watch_unavailable', 'unsupported_game_type'),
+            (-30107, None, '-30107', 'unknown'),
+            ('PRIVATE', 'PRIVATE rtmp://private', 'unknown', 'unknown'),
+        ):
+            error = CampError(code, 'PRIVATE', response={'reason': reason, 'token': 'PRIVATE'})
+            with patch.object(ADAPTER, 'capture_watch_frame', side_effect=error), \
+                 patch.object(ADAPTER, 'monotonic', side_effect=[10, 12]), \
+                 patch.object(ADAPTER, 'log_message') as log:
+                with self.assertRaises(CampError) as caught:
+                    ADAPTER.wzry_watch_frame(11, 22)
+            self.assertIs(caught.exception, error)
+            self.assertEqual(log.call_args.args[0],
+                f'WATCH_FRAME_ERROR type=CampError code={expected_code} reason={expected_reason} elapsed=2.000')
+            self.assertNotIn('PRIVATE', str(log.call_args))
+
+    def test_result_diagnostic_preserves_unavailability_reason(self):
+        raw = {'state': 'unavailable', 'reason': 'watch_limited', 'battle_info': {'private': 'PRIVATE'}}
+        with patch.object(ADAPTER, 'capture_watch_frame', return_value=raw), \
+             patch.object(ADAPTER, 'monotonic', side_effect=[10, 12]), \
+             patch.object(ADAPTER, 'log_message') as log:
+            self.assertIs(ADAPTER.wzry_watch_frame(11, 22), raw)
+        self.assertIn('reason=watch_limited', log.call_args.args[0])
         self.assertNotIn('PRIVATE', str(log.call_args))
 
     def test_unique_artifact_names(self):

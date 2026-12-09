@@ -6,6 +6,35 @@ from hok_camp_client import CampError
 from glorybond.config.settings import namenick, roleidlist, userlist
 
 
+_WATCH_REASON_TEXT = {
+    "not_gaming": "营地返回该玩家当前不在对局中",
+    "hidden": "营地返回该玩家战绩不可见，无法读取当前对局",
+    "unsupported_game_type": "营地明确标记当前对局模式不支持观战",
+    "watch_not_allowed": "营地未将当前对局标记为可观战，未提供更具体原因",
+    "missing_watch_route": "营地已标记对局可观战，但没有返回观战入口",
+    "ambiguous_current_battle": "营地返回的当前对局标记存在歧义，无法确定要观战的对局",
+    "watch_limited": "营地通知本次观战受到限制，未提供更具体原因",
+    "watch_closed": "本次观战会话已关闭，未取得画面",
+    "stream_session_error": "观战连接发生异常，直播会话已关闭",
+    "stream_wait_timeout": "等待营地直播就绪通知超时，请稍后再次观战",
+    "awaiting_stream_notification": "营地尚未返回直播就绪通知，当前没有可读取的画面",
+    "battle_finished": "营地通知该对局已结束",
+    "not_opened": "观战直播会话尚未建立",
+}
+
+
+def _watch_status_text(display, result):
+    from glorybond.integrations.wzry import watch_reason
+
+    reason = watch_reason(result.get("reason"))
+    text = _WATCH_REASON_TEXT.get(reason)
+    if text is None:
+        text = {"pending": "等待营地直播就绪通知超时，请稍后再次观战",
+                "ended": "该对局已结束"}.get(result.get("state"),
+                    "当前无法观战，营地未提供可识别的具体原因")
+    return f"【{display}】{text}"
+
+
 def watch_target(text):
     text = text.strip()
     if not text.startswith(("#", "＃")):
@@ -68,13 +97,12 @@ def _capture(prepared, *, on_lineup=None, on_error=None):
             return {"kind": "image", "text": f"【{display}】观战画面",
                     "image_path": save_watch_frame(result["jpeg"]),
                     "battle_reference": battle_reference(result.get("battle_info"), role_id=prepared["roleid"])}
-        text = {"pending": "等待营地直播就绪通知超时，请稍后再次观战", "ended": "该对局已结束"}.get(
-            result["state"], "当前对局暂时无法观战")
+        text = _watch_status_text(display, result)
         return {"kind": "text", "text": text}
     except CampError as error:
         if error.code == "watch_unavailable":
             reason = error.response.get("reason") if isinstance(error.response, dict) else None
-            text = f"【{display}】当前不在对局中" if reason == "not_gaming" else f"【{display}】当前对局暂时无法观战"
+            text = _watch_status_text(display, {"state": "unavailable", "reason": reason})
         else:
             text = {"watch_active": "正在获取另一张观战截图，请稍后再试",
                     "logged_out": "营地尚未登录，请联系管理员",
