@@ -87,7 +87,7 @@ QQAgent/LocalAgent.budget，工具参数限制在共享工具模型中。不存�
 
 `game_data/create_battle_list(query, scope, title)` 使用同一语义目录、AST校验与只读执行器，query须只返回 `player_key,game_seq` 两列。可用EXISTS/关联/窗口/排序筛选，按现有AgentSQL行数与字节上限读取；随后固定投影重新核实这些账号对局，读取页面所需字段，不信任模型自填KDA、角色或跳转参数。按玩家与对局去重并保留顺序，相同对局可保留多个玩家视角。成功才发布现有 `/query` 链接，返回row_count、match_count、truncated、scope和过期时间；空结果不发布。生成文件及Redis链接是产物写入，结果未知不自动重复。
 
-`read_battle_analysis(game_seq)` 的AI入口已暂停，工具注册、模型目录和worker RPC均撤下；原始复盘表仍不加入模型SQL白名单。固定参数存储读取与离线精简实现保留，不由聊天触发。已存JSONB和正常采集流程不变，不补采缺失历史。
+`read_battle_analysis(game_seq)` 的AI入口已暂停，工具注册、模型目录和worker RPC均撤下；原始复盘表仍不加入模型SQL白名单。固定参数存储读取与离线精简实现保留，不由聊天触发。已存JSONB保留；回顾自动入队和定时采集已停用，旧队列不再消费，不补采缺失历史。
 
 绘图用 `render_plot` 或隔离 `execute_python`；主题在 `resources/agent/plots/catalog.json`。
 Python 只在关闭网络、清空凭据环境的 Linux bubblewrap 中执行。图表由 QQ 出口校验、

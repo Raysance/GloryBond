@@ -1,5 +1,17 @@
 # Unified public repository
 
+## Disable automatic battle-analysis archiving — 2026-12-10
+
+Removed daily report enqueueing and the five-minute QQ collector job. Pending
+reports are no longer consumed after restart, so this task no longer produces
+recurring group diagnostics. Existing JSONB reports, queued/failed records and
+offline maintenance code remain. Re-enabling collection requires an explicit
+request. Ordinary match exports, battle details and Steam snapshots keep their
+existing schedules; the AI battle-analysis tool remains disabled.
+
+Regression checks cover absent scheduling, daily exports without report requests
+or diagnostics, partial export failures and the retained collector/storage APIs.
+
 ## Pace battle-analysis archiving through a persistent queue — 2026-12-09
 
 Daily export now queues its saved 5v5 matches without requesting reports inline.

@@ -255,7 +255,7 @@ read_direct_history按需读取，该工具无用户/会话选择参数，只使
 
 ## 战绩列表与局内复盘
 
-共享game_data目录保留 `create_battle_list(query, scope, title)`，复用SQL筛选生成既有 `/query` 页面。`read_battle_analysis(game_seq)` 已暂停：共享工具注册、模型目录和worker RPC均撤下，旧对话的披露记录也不能调用。存储与离线投影保留，正常采集不变；恢复聊天能力需重新明确启用。参数与范围见[数据查询边界](../storage/sql/CHAT_AGENT.md)，用户示例见[AI聊天](../../../docs/manual/chapters/chat.md)。
+共享game_data目录保留 `create_battle_list(query, scope, title)`，复用SQL筛选生成既有 `/query` 页面。`read_battle_analysis(game_seq)` 已暂停：共享工具注册、模型目录和worker RPC均撤下，旧对话的披露记录也不能调用。存储与离线投影保留；回顾自动入队和定时采集也已停用，旧队列不再消费。恢复聊天或自动采集能力均需重新明确启用。参数与范围见[数据查询边界](../storage/sql/CHAT_AGENT.md)，用户示例见[AI聊天](../../../docs/manual/chapters/chat.md)。
 
 局内复盘工具暂停不改动其他聊天能力的生成预算。QQ和本地聊天的 `max_tokens` 当前均为32768，缺省值共用 `provider.DEFAULT_CHAT_MAX_TOKENS`；显式配置仍优先。思考与答案共用输出额度，4096及16384在六局比较实测中曾被思考耗尽，32768已完成同类调用；不按问题动态扩充预算。协议适配器识别 `finish_reason=length`，以 `ModelOutputLimit` 报告真实限制并保留异常上的已报告用量，不执行该批工具或把残缺答案写入成功历史，也不自动重试或切换供应商。运行用量仍只汇总已有事件，失败轮次未持久化的用量不能当作零费用。
 
