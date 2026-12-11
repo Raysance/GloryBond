@@ -1,5 +1,6 @@
 """Synthetic contracts for the current x-web Relay reader; no live credentials."""
 
+import asyncio
 import json
 import unittest
 from collections import OrderedDict
@@ -214,8 +215,10 @@ class RelayAssetTests(unittest.IsolatedAsyncioTestCase):
             'entry-test.js': 'import{boot}from"./assets/runtime-test.js";throw Error("must never execute");',
             'assets/runtime-test.js': (
                 'function signature(){return import(`./signature-test.js`)};headers.set(`x-client-transaction-id`,sig);'
-                'const component=()=>import(`./unused-test.js`),loader=()=>import(`./original-loader.js`);route(`/$username/_profile/`);'
-                'const allLoader=()=>import(`./all-loader.js`);route(`/$username/_profile/all`);'
+                'const neighbour=()=>import(`./unused-test.js`);'
+                'route(`/$username/_profile/`)({loaderDeps:({search:e})=>({sort:e.sort}),'
+                'loader:wrap(()=>import(`./original-loader.js`)),component:()=>import(`./unused-test.js`)});'
+                'route(`/$username/_profile/all`)({loader:()=>import(`./all-loader.js`)});'
                 'async function detail(){let{preloadConversation:p}=await import(`./detail-loader.js`)};'
                 f'const q={{params:{{id:`user-id`,metadata:{{}},name:`UserByScreenName`,operationKind:`query`,text:null,providedVariables:{{{AUTH_PROVIDER}:a}}}}}};'
             ),
@@ -278,18 +281,133 @@ class RelayAssetTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(self.base + 'assets/redirect.js', ASSETS._CACHE)
 
     async def test_asset_discovery_and_download_have_hard_budgets(self):
-        for index in range(25):
+        for index in range(ASSETS._MAX_SCRIPTS + 1):
             self.sources[f'assets/bounded-{index}.js'] = '/* public */'
-        for index in range(24):
+        for index in range(ASSETS._MAX_SCRIPTS):
             await self.assets.load(self.base + f'assets/bounded-{index}.js')
         with self.assertRaisesRegex(API.XWebError, '超过预算'):
-            await self.assets.load(self.base + 'assets/bounded-24.js')
-        self.assertEqual(len(self.seen), 24)
+            await self.assets.load(self.base + f'assets/bounded-{ASSETS._MAX_SCRIPTS}.js')
+        self.assertEqual(len(self.seen), ASSETS._MAX_SCRIPTS)
         oversized = ASSETS.XWebAssets(self.base + 'entry-test.js', self.session, {})
         self.sources['assets/oversized.js'] = 'x' * (4 * 1024 * 1024 + 1)
         with self.assertRaisesRegex(API.XWebError, '超过大小预算'):
             await oversized.load(self.base + 'assets/oversized.js')
         self.assertNotIn(self.base + 'assets/oversized.js', ASSETS._CACHE)
+
+    async def test_large_entry_and_lazy_loader_discover_only_the_selected_route(self):
+        # The runtime may be one of many entry imports. Its lazy loader can
+        # import a separate prefetch module before the query's static re-export.
+        for index in range(38):
+            self.sources[f'assets/shared-{index}.js'] = '/* shared entry module */'
+        self.sources['entry-test.js'] += ''.join(
+            f'import{{x}}from"./assets/shared-{index}.js";' for index in range(38))
+        self.sources['assets/original-loader.js'] = 'const prefetch=()=>import("./prefetch-test.js");'
+        self.sources['assets/prefetch-test.js'] = 'export{q}from"./original-query.js";'
+        await self.assets.bootstrap()
+        self.assertEqual(len(self.seen), 40)
+        self.assertEqual((await self.assets.query('UserOriginalsTimeline'))[0], 'original-id')
+        paths = {request.url.path.rsplit('/', 1)[-1] for request in self.seen}
+        self.assertNotIn('unused-test.js', paths)
+        self.assertNotIn('all-loader.js', paths)
+        self.assertLess(len(self.seen), 48)
+
+    async def test_entry_overflow_rejects_before_loading_dependencies(self):
+        self.sources['entry-test.js'] = ''.join(
+            f'import{{x}}from"./assets/shared-{i}.js";' for i in range(ASSETS._MAX_ENTRY_IMPORTS + 1))
+        with self.assertRaisesRegex(API.XWebError, '入口依赖结构变化'):
+            await self.assets.bootstrap()
+        self.assertEqual(len(self.seen), 1)
+
+    async def test_bootstrap_bounds_concurrency_and_cleans_up_on_failure(self):
+        active, peak = 0, 0
+        started = asyncio.Event()
+        entry_source = ''.join(f'import{{x}}from"./assets/parallel-{i}.js";' for i in range(10))
+
+        async def respond(request):
+            nonlocal active, peak
+            if request.url.path.endswith('entry-test.js'):
+                return httpx.Response(200, text=entry_source)
+            active += 1
+            peak = max(peak, active)
+            if active == 4:
+                started.set()
+            try:
+                await asyncio.wait_for(started.wait(), 1)
+                if request.url.path.endswith('parallel-0.js'):
+                    return httpx.Response(503)
+                await asyncio.sleep(10)
+                return httpx.Response(200, text='/* shared */')
+            finally:
+                active -= 1
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as session:
+            assets = ASSETS.XWebAssets(self.base + 'entry-test.js', session, {})
+            with self.assertRaisesRegex(API.XWebError, 'HTTP 503'):
+                await asyncio.wait_for(assets.bootstrap(), 2)
+        self.assertEqual(peak, 4)
+        self.assertEqual(active, 0)
+
+
+class RouteLoaderTests(unittest.TestCase):
+    def test_loader_ignores_nested_properties_strings_comments_and_adjacent_routes(self):
+        source = '''
+            const prev=()=>import("./wrong.js");
+            route("/$username/_profile/")({
+                loaderDeps:()=>({loader:()=>import("./nested.js"),text:"},loader:"}),
+                staticData:{label:`{ /* loader: */ }`}, /* }, loader: fake */
+                "loader":wrap(()=>load(()=>import("./right.js"),[1,2])),
+                component:()=>import("./component.js")
+            });
+            route("/$username/_profile/all")({loader:()=>import("./other.js")});
+        '''
+        self.assertEqual(ASSETS._route_loader(source, '/$username/_profile/'), './right.js')
+        self.assertEqual(ASSETS._route_loader(source, '/$username/_profile/all'), './other.js')
+
+    def test_missing_or_ambiguous_loader_never_uses_a_neighbour(self):
+        for body in ['component:()=>import("./ui.js")',
+                     'loader:()=>flag?import("./a.js"):import("./b.js")']:
+            source = ('const previous=()=>import("./before.js");route("/$username/_profile/")({'
+                      + body + '});route("/$username/_profile/all")({loader:()=>import("./after.js")});')
+            self.assertIsNone(ASSETS._route_loader(source, '/$username/_profile/'))
+
+
+class AnimationFrameTests(unittest.TestCase):
+    def setUp(self):
+        self.transaction = TRANSACTION.XWebTransaction()
+        self.rows = [[(i * 11 + j) % 256 for j in range(11)] for i in range(16)]
+        self.path = 'M 10,30 ' + ' '.join(
+            'C {},{} {},{} {},{} h {} s {},{} {},{}'.format(*row) for row in self.rows)
+        self.legacy = ''.join(f'<svg id="loading-x-anim-{i}"><g><path d="logo"/>'
+                              f'<path d="{self.path}"/></g></svg>' for i in range(4))
+
+    def test_css_whitespace_wrappers_and_frame_order_do_not_change_signature(self):
+        original = BeautifulSoup(self.legacy, 'html.parser')
+        current = BeautifulSoup('<style id="loading-x-anim-css">svg{display:none}</style>' +
+                                ''.join(f'<svg id="loading-x-anim-{i}">\n<g><!-- whitespace -->\n'
+                                        f'<g><path d="{self.path}"/></g><path d="logo"/></g></svg>'
+                                        for i in reversed(range(4))), 'html.parser')
+        self.transaction.DEFAULT_ROW_INDEX = 0
+        self.transaction.DEFAULT_KEY_BYTES_INDICES = [1, 2, 3]
+        self.assertEqual([frame['id'] for frame in self.transaction.get_frames(current)],
+                         [f'loading-x-anim-{i}' for i in range(4)])
+        for frame in range(4):
+            key = [1, 2, 3, 4, 5, frame]
+            self.assertEqual(self.transaction.get_2d_array(key, current), self.rows)
+            expected = TRANSACTION.ClientTransaction.get_2d_array(self.transaction, key, original)
+            self.assertEqual(self.transaction.get_2d_array(key, current), expected)
+            self.assertEqual(self.transaction.get_animation_key(key, current),
+                             self.transaction.get_animation_key(key, original))
+
+    def test_changed_or_ambiguous_frames_and_data_are_rejected(self):
+        invalid = [self.legacy.replace('loading-x-anim-3', 'missing-frame'),
+                   self.legacy + '<svg id="loading-x-anim-0"></svg>',
+                   self.legacy.replace(self.path, self.path.replace('h 6 ', 'h 999 ')),
+                   self.legacy.replace(self.path, self.path.replace('C 0,1 ', 'C -1,1 ')),
+                   self.legacy.replace(f'<path d="{self.path}"/>',
+                                       f'<path d="{self.path}"/><path d="{self.path}"/>')]
+        for html in invalid:
+            with self.subTest(html=html[:50]), self.assertRaisesRegex(API.XWebError, '动画'):
+                self.transaction.get_2d_array([0] * 6, BeautifulSoup(html, 'html.parser'))
 
 
 if __name__ == '__main__':

@@ -13,6 +13,13 @@ class XWebError(RuntimeError):
 
 _LITERAL = r'''["'`]([^"'`\s]+)["'`]'''
 _IMPORT = re.compile(r'(?:\bfrom\s*|\bimport\s*\(\s*)' + _LITERAL)
+_STATIC_IMPORT = re.compile(r'\bfrom\s*' + _LITERAL)
+_JS_TOKEN = re.compile(
+    r'''"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`'''
+    r'|/\*[\s\S]*?\*/|//[^\n]*|[\w$]+|[^\s]',
+)
+_MAX_SCRIPTS = 96
+_MAX_ENTRY_IMPORTS = 64
 _QUERY = re.compile(
     r'params\s*:\s*\{\s*id\s*:\s*' + _LITERAL
     + r'\s*,\s*metadata\s*:\s*\{[^{}]*\}\s*,\s*name\s*:\s*' + _LITERAL
@@ -22,6 +29,40 @@ _QUERY = re.compile(
 _CACHE = OrderedDict()
 _CACHE_LOCK = Lock()
 _CACHE_BYTES = 16 * 1024 * 1024
+
+
+def _route_loader(source, route):
+    """Read the loader property of this route's object, never a neighbour's import."""
+    marker = re.search(r'["\'`]' + re.escape(route) + r'["\'`]\s*\)\s*\(\s*\{', source)
+    if marker is None:
+        return None
+    # Tokenize a bounded object without executing JS. Strings/comments cannot
+    # close the object; nested loaderDeps/staticData/component values are skipped.
+    stack, property_name, value_start = ['{'], None, None
+    end = min(len(source), marker.end() + 65536)
+    for match in _JS_TOKEN.finditer(source, marker.end(), end):
+        token = match[0]
+        if token.startswith(('//', '/*')):
+            continue
+        if len(stack) == 1:
+            if token in {',', '}'}:
+                if property_name == 'loader' and value_start is not None:
+                    value = source[value_start:match.start()]
+                    imports = re.findall(r'\bimport\s*\(\s*' + _LITERAL, value)
+                    return imports[0] if len(set(imports)) == 1 else None
+                property_name, value_start = None, None
+            elif property_name is None:
+                property_name = token.strip('"\'`')
+            elif token == ':' and value_start is None:
+                value_start = match.end()
+        if token in {'{', '(', '['}:
+            stack.append(token)
+        elif token in {'}', ')', ']'}:
+            if not stack or stack.pop() != {'}': '{', ')': '(', ']': '['}[token]:
+                return None
+            if not stack:
+                return None
+    return None
 
 
 def _asset_url(value, base="https://x.com"):
@@ -41,13 +82,14 @@ class XWebAssets:
         self.sources, self.queries = {}, {}
         self._requested = set()
         self._bytes = 0
+        self._downloads = asyncio.Semaphore(4)
 
     async def load(self, url):
         url = _asset_url(url)
         if url in self.sources:
             return self.sources[url]
         self._requested.add(url)
-        if len(self._requested) > 24:
+        if len(self._requested) > _MAX_SCRIPTS:
             raise XWebError("X 网页脚本发现超过预算，本次保留游标")
         with _CACHE_LOCK:
             source = _CACHE.get(url)
@@ -55,7 +97,7 @@ class XWebAssets:
                 _CACHE.move_to_end(url)
         if source is None:
             # No cookies or authenticated page/API responses enter this cache.
-            async with self.session.stream("GET", url, headers=self.headers, follow_redirects=False) as response:
+            async with self._downloads, self.session.stream("GET", url, headers=self.headers, follow_redirects=False) as response:
                 if response.status_code != 200:
                     raise XWebError(f"X 网页脚本获取失败（HTTP {response.status_code}），本次保留游标")
                 chunks = bytearray()
@@ -66,7 +108,7 @@ class XWebAssets:
                 source = chunks.decode("utf-8")
             with _CACHE_LOCK:
                 _CACHE[url] = source
-                while len(_CACHE) > 48 or sum(len(s.encode("utf-8")) for s in _CACHE.values()) > _CACHE_BYTES:
+                while len(_CACHE) > 128 or sum(len(s.encode("utf-8")) for s in _CACHE.values()) > _CACHE_BYTES:
                     _CACHE.popitem(last=False)
         self._bytes += len(source.encode("utf-8"))
         if self._bytes > 12 * 1024 * 1024:
@@ -82,11 +124,18 @@ class XWebAssets:
     async def bootstrap(self):
         source = await self.load(self.entry)
         # Only entry dependencies, not its entire lazy route graph.
-        static = re.findall(r'\bfrom\s*' + _LITERAL, source)
+        static = _STATIC_IMPORT.findall(source)
         urls = list(dict.fromkeys(_asset_url(path, self.entry) for path in static))
-        if len(urls) > 12:
+        if len(urls) > _MAX_ENTRY_IMPORTS:
             raise XWebError("X 网页入口依赖结构变化，本次保留游标")
-        await asyncio.gather(*(self.load(url) for url in urls))
+        tasks = [asyncio.create_task(self.load(url)) for url in urls]
+        try:
+            await asyncio.gather(*tasks)
+        finally:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def signature_source(self):
         for url, source in list(self.sources.items()):
@@ -103,11 +152,9 @@ class XWebAssets:
         seed = None
         for url, source in list(self.sources.items()):
             if name in routes:
-                marker = re.search(r'["\'`]' + re.escape(routes[name]) + r'["\'`]', source)
-                if marker:
-                    imports = re.findall(r'\bimport\s*\(\s*' + _LITERAL, source[max(0, marker.start()-1200):marker.start()])
-                    if imports:
-                        seed = _asset_url(imports[-1], url)
+                path = _route_loader(source, routes[name])
+                if path:
+                    seed = _asset_url(path, url)
             elif name == "TweetDetail":
                 marker = re.search(r'\{\s*preloadConversation\s*:\s*\w+\s*\}\s*=\s*await\s+import\s*\(\s*' + _LITERAL, source)
                 if marker:

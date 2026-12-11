@@ -9,6 +9,36 @@ from glorybond.integrations.x_web_assets import XWebAssets, XWebError
 
 
 class XWebTransaction(ClientTransaction):
+    def get_frames(self, response=None):
+        response = self.validate_response(response if response is not None else self.home_page_response)
+        frames = [response.select(f'svg[id="loading-x-anim-{index}"]') for index in range(4)]
+        if any(len(matches) != 1 for matches in frames):
+            raise XWebError("X 网页 transaction 动画帧结构变化，本次保留游标")
+        return [matches[0] for matches in frames]
+
+    def get_2d_array(self, key_bytes, response, frames=None):
+        frames = self.get_frames(response) if frames is None else frames
+        if len(frames) != 4 or len(key_bytes) < 6:
+            raise XWebError("X 网页 transaction 动画帧结构变化，本次保留游标")
+        # Select the data path by its 16 rows of 11 byte values. CSS, whitespace,
+        # wrappers and the decorative logo path do not affect frame selection.
+        pair = r'(\d{1,3})\s*,\s*(\d{1,3})'
+        row_pattern = re.compile(r'\s*' + pair + r'\s+' + pair + r'\s+' + pair
+                                 + r'\s+h\s+(\d{1,3})\s+s\s+' + pair + r'\s+' + pair + r'\s*')
+        candidates = []
+        for path in frames[key_bytes[5] % 4].select('path[d]'):
+            parts = path['d'].split('C')
+            if len(parts) != 17 or not re.fullmatch(r'\s*M\s+10\s*,\s*30\s*', parts[0]):
+                continue
+            matches = [row_pattern.fullmatch(part) for part in parts[1:]]
+            if all(matches):
+                rows = [[int(value) for value in match.groups()] for match in matches]
+                if all(value <= 255 for row in rows for value in row):
+                    candidates.append(rows)
+        if len(candidates) != 1:
+            raise XWebError("X 网页 transaction 动画路径结构变化，本次保留游标")
+        return candidates[0]
+
     async def init(self, session, headers):
         self.assets = None
         response = await session.get("https://x.com/home", headers=headers)
