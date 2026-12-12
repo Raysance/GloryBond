@@ -139,10 +139,26 @@ def build_daily_nodes(report, *, editorial):
     return nodes
 
 
+def _publication_window():
+    local_time = epoch_to_text(current_epoch_seconds(), "%H:%M", timezone_name=ai_daily_config["timezone"])
+    hour, minute = map(int, local_time.split(":"))
+    start = int(ai_daily_config.get("hour", 9)) * 60 + int(ai_daily_config.get("minute", 0))
+    wait = max(0, min(int(ai_daily_config.get("publication_wait_minutes", 180)), 1439 - start))
+    return hour * 60 + minute - start, wait
+
+
+def ai_daily_poll_due():
+    """Check every 15 minutes from the configured start, with a final deadline check."""
+    elapsed, wait = _publication_window()
+    return bool(ai_daily_config.get("enabled", False) and 0 <= elapsed <= wait
+                and (elapsed % 15 == 0 or elapsed == wait))
+
+
 def ai_daily_check_and_push():
     from glorybond.integrations import api as zapi
     from glorybond.features import facade as zfunc
     from glorybond.apps.qq.message_sender import add_group_forward_msg
+    from glorybond.storage.notification_state import claim_daily_preparation, finish_daily_preparation
 
     if not ai_daily_config.get("enabled", False):
         return {"status": "disabled"}
@@ -150,13 +166,27 @@ def ai_daily_check_and_push():
     delivery_id = f"ai_daily:{confs['QQBot']['group_qid']}:{today}"
     if zfunc.forward_delivery_status(delivery_id):
         return {"status": "duplicate", "date": today}
-    report = zapi.aihot_latest_daily()
-    if report["date"] != today:
-        raise ValueError(f"AI_DAILY_STALE: expected={today} received={report['date']}")
-    editorial = _request_editorial(_daily_items(report))
-    nodes = build_daily_nodes(report, editorial=editorial)
-    queued = add_group_forward_msg(nodes, group_qid=confs["QQBot"]["group_qid"],
-                                   sender_name=ai_daily_config["sender_name"], title=ai_daily_config["title"],
-                                   delivery_id=delivery_id,
-                                   delivery_ttl=int(ai_daily_config["delivery_ttl_seconds"]))
-    return {"status": "queued" if queued else "duplicate", "date": today, "nodes": len(nodes)}
+    token = claim_daily_preparation(delivery_id)
+    if not token:
+        return {"status": "preparation_already_claimed", "date": today}
+    status = "failed"
+    try:
+        report = zapi.aihot_latest_daily()
+        if report["date"] < today:
+            elapsed, wait = _publication_window()
+            if elapsed < wait:
+                status = "pending"
+                return {"status": status, "date": today, "latest_date": report["date"]}
+            raise ValueError(f"AI_DAILY_NOT_PUBLISHED: expected={today} received={report['date']}")
+        if report["date"] != today:
+            raise ValueError(f"AI_DAILY_STALE: expected={today} received={report['date']}")
+        editorial = _request_editorial(_daily_items(report))
+        nodes = build_daily_nodes(report, editorial=editorial)
+        queued = add_group_forward_msg(nodes, group_qid=confs["QQBot"]["group_qid"],
+                                       sender_name=ai_daily_config["sender_name"], title=ai_daily_config["title"],
+                                       delivery_id=delivery_id,
+                                       delivery_ttl=int(ai_daily_config["delivery_ttl_seconds"]))
+        status = "queued"
+        return {"status": "queued" if queued else "duplicate", "date": today, "nodes": len(nodes)}
+    finally:
+        finish_daily_preparation(delivery_id, token, status)

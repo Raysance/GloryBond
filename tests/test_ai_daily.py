@@ -14,6 +14,7 @@ API = import_project_module("glorybond.integrations.aihot")
 BUSINESS = import_project_module("glorybond.features.chat.daily")
 FACADE = import_project_module("glorybond.features.facade")
 ZAPI = import_project_module("glorybond.integrations.api")
+STATE = import_project_module("glorybond.storage.notification_state")
 with patch("nonebot.get_driver", return_value=SimpleNamespace(on_startup=lambda fn: fn)):
     SENDER = import_project_module("glorybond.apps.qq.message_sender")
 
@@ -225,8 +226,10 @@ class DailyWorkflowTests(unittest.TestCase):
                    patch.object(FACADE, "forward_delivery_status", return_value=None),
                    patch.object(ZAPI, "aihot_latest_daily", return_value=report_fixture()),
                    patch.object(ZAPI, "ai_api", return_value=json.dumps(editorial_fixture())),
-                   patch.object(SENDER, "add_group_forward_msg", return_value=1)]
-        self.clock, self.status, self.api, self.editor, self.enqueue = [p.start() for p in patches]
+                   patch.object(SENDER, "add_group_forward_msg", return_value=1),
+                   patch.object(STATE, "claim_daily_preparation", return_value="lease"),
+                   patch.object(STATE, "finish_daily_preparation")]
+        self.clock, self.status, self.api, self.editor, self.enqueue, self.claim, self.finish = [p.start() for p in patches]
         for p in patches:
             self.addCleanup(p.stop)
 
@@ -255,12 +258,39 @@ class DailyWorkflowTests(unittest.TestCase):
                 BUSINESS.ai_daily_check_and_push()
         self.enqueue.assert_not_called()
 
-    def test_stale_or_future_issue_does_not_send(self):
-        for date in ("2026-10-14", "2026-10-16"):
-            self.api.return_value = dict(report_fixture(), date=date)
-            with self.assertRaisesRegex(ValueError, "AI_DAILY_STALE"):
-                BUSINESS.ai_daily_check_and_push()
+    def test_late_publication_waits_then_queues_today_without_editing_old_issue(self):
+        self.api.return_value = dict(report_fixture(), date="2026-10-14")
+        self.assertEqual(BUSINESS.ai_daily_check_and_push()["status"], "pending")
+        self.editor.assert_not_called()
         self.enqueue.assert_not_called()
+        self.assertEqual(self.finish.call_args.args[-1], "pending")
+        self.api.return_value = report_fixture()
+        self.assertEqual(BUSINESS.ai_daily_check_and_push()["status"], "queued")
+        self.enqueue.assert_called_once()
+
+    def test_deadline_and_future_issue_do_not_send_or_retry_preparation(self):
+        for date, window, code in (("2026-10-14", (180, 180), "NOT_PUBLISHED"),
+                                   ("2026-10-16", (0, 180), "STALE")):
+            self.api.return_value = dict(report_fixture(), date=date)
+            with patch.object(BUSINESS, "_publication_window", return_value=window), \
+                 self.assertRaisesRegex(ValueError, "AI_DAILY_" + code):
+                BUSINESS.ai_daily_check_and_push()
+            self.assertEqual(self.finish.call_args.args[-1], "failed")
+        self.enqueue.assert_not_called()
+        self.claim.return_value = None
+        self.api.reset_mock()
+        self.assertEqual(BUSINESS.ai_daily_check_and_push()["status"], "preparation_already_claimed")
+        self.api.assert_not_called()
+
+    def test_poll_window_is_bounded_and_honors_nonzero_start_minute(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        with patch.dict(BUSINESS.ai_daily_config, hour=9, minute=7, publication_wait_minutes=180):
+            for value, due in (("09:06", False), ("09:07", True), ("09:08", False),
+                               ("09:22", True), ("12:07", True), ("12:22", False)):
+                self.clock.return_value = datetime.fromisoformat("2026-10-15T" + value).replace(
+                    tzinfo=ZoneInfo("Asia/Shanghai")).timestamp()
+                self.assertEqual(BUSINESS.ai_daily_poll_due(), due, value)
 
     def test_disabled_does_not_read_state_or_network_and_queue_failure_propagates(self):
         with patch.dict(BUSINESS.ai_daily_config, enabled=False):
@@ -361,19 +391,44 @@ class ForwardDeliveryTests(unittest.IsolatedAsyncioTestCase):
                  "confs": BUSINESS.confs, "log_message": MagicMock(), "add_msg": MagicMock(), "report_exception": MagicMock()}
         exec(compile(ast.Module(body=[job], type_ignores=[]), "src/glorybond/apps/qq/scheduler.py", "exec"), scope)
         args, kwargs = registered[0]
-        trigger = CronTrigger(hour=kwargs["hour"], minute=kwargs["minute"], timezone=kwargs["timezone"])
+        trigger = CronTrigger(minute=kwargs["minute"], timezone=kwargs["timezone"])
         self.assertEqual(str(trigger.timezone), "Asia/Shanghai")
-        self.assertIn("hour='9'", str(trigger))
+        self.assertIn("minute='*'", str(trigger))
         self.assertEqual(args, ("cron",))
         self.assertEqual(kwargs["max_instances"], 1)
         self.assertEqual(kwargs["id"], "ai_daily_push")
-        with patch.object(asyncio, "to_thread", new_callable=AsyncMock, return_value={"status": "queued"}) as run:
+        with patch.object(BUSINESS, "ai_daily_poll_due", return_value=True), \
+             patch.object(asyncio, "to_thread", new_callable=AsyncMock, return_value={"status": "queued"}) as run:
             await scope["ai_daily_push"]()
             run.assert_awaited_once_with(FACADE.ai_daily_check_and_push)
-        with patch.object(asyncio, "to_thread", new_callable=AsyncMock, side_effect=RuntimeError("upstream offline")):
+        with patch.object(BUSINESS, "ai_daily_poll_due", return_value=False), \
+             patch.object(asyncio, "to_thread", new_callable=AsyncMock) as run:
+            await scope["ai_daily_push"]()
+            run.assert_not_awaited()
+        with patch.object(BUSINESS, "ai_daily_poll_due", return_value=True), \
+             patch.object(asyncio, "to_thread", new_callable=AsyncMock, side_effect=RuntimeError("upstream offline")):
             await scope["ai_daily_push"]()
         scope["report_exception"].assert_called_once()
         self.assertEqual(scope["report_exception"].call_args.kwargs["operation"], "AI 日报推送")
+
+
+class DailyPreparationTests(unittest.TestCase):
+    def test_pending_releases_lease_terminal_failure_survives_restart_and_stale_owner_cannot_finish(self):
+        import fakeredis
+        store = fakeredis.FakeRedis()
+        with patch.object(FACADE.dmc, "redis_deamon", store):
+            token = STATE.claim_daily_preparation("test:today")
+            self.assertTrue(token)
+            self.assertIsNone(STATE.claim_daily_preparation("test:today"))
+            STATE.finish_daily_preparation("test:today", token, "pending")
+            replacement = STATE.claim_daily_preparation("test:today")
+            STATE.finish_daily_preparation("test:today", token, "failed")
+            self.assertEqual(store.get("hok:daily_preparation:test:today"), replacement.encode())
+            STATE.finish_daily_preparation("test:today", replacement, "failed")
+            self.assertIsNone(STATE.claim_daily_preparation("test:today"))
+            self.assertEqual(store.get("hok:daily_preparation:test:today"), b"failed")
+            self.assertGreater(store.ttl("hok:daily_preparation:test:today"), 86400)
+            self.assertTrue(STATE.claim_daily_preparation("test:tomorrow"))
 
 
 if __name__ == "__main__":

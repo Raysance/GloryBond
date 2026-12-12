@@ -314,13 +314,16 @@ async def x_subscription_push():
 
 
 @scheduler.scheduled_job(
-    "cron", hour=ai_daily_config.get("hour", 9), minute=ai_daily_config.get("minute", 0),
+    "cron", minute="*",
     second=0, timezone=ai_daily_config.get("timezone", "Asia/Shanghai"),
     id="ai_daily_push", max_instances=1, coalesce=True, misfire_grace_time=3600,
 )
 async def ai_daily_push():
     from glorybond.features.facade import ai_daily_check_and_push
+    from glorybond.features.chat.daily import ai_daily_poll_due
 
+    if not ai_daily_poll_due():
+        return
     try:
         result = await asyncio.to_thread(ai_daily_check_and_push)
         log_message("AI_DAILY_PUSH: " + str(result))
