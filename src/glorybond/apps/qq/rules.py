@@ -45,7 +45,7 @@ async def judge_watch_report_answer(event):
         return False
     if not is_battle_visible_qid_enabled(event.get_user_id()):
         return False
-    if await check_sleep(event) or (dmc.repair and await judge_unsuper(event)):
+    if dmc.repair and await judge_unsuper(event):
         return False
     import asyncio
     from glorybond.apps.qq.handlers.watch_reports import has_pending
@@ -111,7 +111,7 @@ async def judge_bili_share(event):
         return False
     if str(event.get_user_id()) == str(getattr(event, "self_id", "")) or not share_references(event):
         return False
-    if await check_sleep(event) or (dmc.repair and await judge_unsuper(event)):
+    if dmc.repair and await judge_unsuper(event):
         return False
     return is_battle_visible_qid_enabled(event.get_user_id())
 
@@ -217,11 +217,6 @@ async def check_repair(event):
 async def check_btl_request(event):
     return last_request_btllist != []
 
-
-async def check_sleep(event):
-    from glorybond.time import is_within_daily_time_window
-
-    return is_within_daily_time_window(bound_hour, bound_minute, window_seconds=600)
 
 async def judge_player_client(event):
     from glorybond.apps.qq.handlers.player_client import parse_client_command, parse_client_request

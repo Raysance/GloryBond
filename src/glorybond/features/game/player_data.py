@@ -148,6 +148,16 @@ def _combined_battle_list(realname, userid, roleid, target_date):
 
 
 def wzry_data(realname,savepath=None,target_userid=None,target_roleid=None,target_date=None,sync_battle_visibility=False): # 单人的战绩parser
+    userid = target_userid if target_userid else _runtime().userlist[realname]
+    # Freeze the requested business date before waiting for another collection.
+    date = target_date or str(ztime.time_sul().date())
+    with zfile.history_update_lock("player", userid):
+        collected_at = ztime.current_timestamp()
+        result = _wzry_data_impl(realname, savepath, target_userid, target_roleid, date, sync_battle_visibility)
+        return {**result, "snapshot_date": date, "collected_at": collected_at}
+
+
+def _wzry_data_impl(realname, savepath, target_userid, target_roleid, target_date, sync_battle_visibility):
     runtime = _runtime()
     def get_star_today_most_recent(today_details):
         for detail in today_details[::-1]:
@@ -223,9 +233,10 @@ def wzry_data(realname,savepath=None,target_userid=None,target_roleid=None,targe
         runtime.sync_battle_visibility_state(realname, not btlist_data.get("campInvisible", not BtlVisible))
     isGaming=res["btlist"]["isGaming"] and res["btlist"]["gaming"]
     real_date=ztime.time_r().strftime("%m-%d")
-    starUp=starNum-(dmc.infolast.get(realname,{}).get("star",0)) # 如果战绩不可见 使用该算法强行填充
+    previous = dmc.infolast.get(realname, {})
+    starUp=starNum-previous.get("star",0) # 如果战绩不可见 使用该算法强行填充
     peakUp=[]
-    today_num=totalNum-(dmc.infolast.get(realname,{}).get("total_num",0)) # 如果战绩不可见 使用该算法强行填充
+    today_num=totalNum-previous.get("total_num",0) # 如果战绩不可见 使用该算法强行填充
     today_up_tourna=fin
     today_up_peak=fin
     today_btl_aver=fin # 今日平均评分
@@ -401,13 +412,7 @@ def dump_specific_user(userid, roleid, target_date):
         raise
 
     aggregated_filename = zfile.daily_history_path(target_date)
-    try:
-        existing_data = zfile.read_history_date(target_date) or []
-        existing_data = [d for d in existing_data if str(d.get("id")) != str(userid)]
-        existing_data.extend(gameinfo)
-        zfile.writerl(aggregated_filename, existing_data)
-    except Exception as e:
-        _runtime().log_message(f"Failed to update aggregated file {aggregated_filename}: {e}")
+    zfile.writerl(aggregated_filename, gameinfo)
         
     _runtime().log_message(f"DUMPEND specific user {userid} date: {target_date}.json")
     return gameinfo[0]

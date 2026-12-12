@@ -90,7 +90,6 @@ class WatchReportTests(unittest.IsolatedAsyncioTestCase):
                    patch.object(handler, 'roleidlist', {'player': 22}),
                    patch.object(handler, 'current_timestamp', return_value=100),
                    patch.object(rules, 'is_battle_visible_qid_enabled', return_value=True),
-                   patch.object(rules, 'check_sleep', new=AsyncMock(return_value=False)),
                    patch.object(rules.dmc, 'repair', False)]
         for p in patches:
             p.start(); self.addCleanup(p.stop)

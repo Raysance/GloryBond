@@ -183,7 +183,7 @@ class BattleListPaginationTests(unittest.TestCase):
             self.assertEqual(len(personal_payload["btlist"]["list"]), 66)
             if exporting:
                 aggregate = write.call_args_list[-1].args[1]
-                self.assertEqual([row["id"] for row in aggregate], [1002, 1001])
+                self.assertEqual([row["id"] for row in aggregate], [1001])  # storage merges under the date lock
                 self.assertEqual(len(aggregate[-1]["details"]), 65)
 
     def test_today_query_includes_every_page_in_statistics_and_web_payload(self):

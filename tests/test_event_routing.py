@@ -24,6 +24,24 @@ class EventStub:
 
 
 class EventRoutingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_export_window_keeps_chat_commands_and_automation_available(self):
+        from datetime import datetime
+        clock = import_project_module('glorybond.time')
+        tree = ast.parse(Path('src/glorybond/apps/qq/events.py').read_text())
+        assignments = {target.id for node in tree.body if isinstance(node, ast.Assign)
+                       for target in node.targets if isinstance(target, ast.Name)}
+        self.assertNotIn('_sleep_blocked', assignments)
+        with patch.object(clock, 'time_r', return_value=datetime(2026, 12, 12, 3, 25)), \
+             patch.object(ZFUNC, 'automation_policy', return_value=SimpleNamespace(enabled=True)), \
+             patch.object(ZFUNC, 'qid', {'sample': '10001'}), \
+             patch.object(ZFUNC.dmc, 'repair', False):
+            self.assertTrue(await EVENT_RULES.judge_to_me(EventStub('#查询')))
+            private = EventStub('/你好')
+            private.message_type = 'private'
+            self.assertTrue(await EVENT_RULES.judge_direct_ai_request(private))
+            self.assertTrue(ZFUNC.automation_owner_allowed({'owner_id': '10001'}, disabled=set()))
+            self.assertFalse(ZFUNC.automation_owner_allowed({'owner_id': '10001'}, disabled={'10001'}))
+
     def test_clear_memory_only_matches_complete_commands_not_questions_about_the_feature(self):
         source = (Path(__file__).parents[1] / 'src/glorybond/apps/qq/events.py').read_text()
         tree = ast.parse(source)

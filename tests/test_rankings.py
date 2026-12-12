@@ -31,7 +31,7 @@ class RankingTests(unittest.TestCase):
     def test_partial_player_failure_keeps_available_image_and_saved_history(self):
         old = {'key': 'bob', 'nickname': 'Saved Game Name', 'today_num': 9, 'visible': True, 'star_up': 20}
         self.history.return_value = [old]
-        def collect(*, realname):
+        def collect(*, realname, target_date):
             if realname == 'bob':
                 raise RuntimeError('unavailable')
             return {'key': 'alice', 'nickname': 'Game Name', 'star_up': 3, 'today_num': 2,
@@ -58,7 +58,7 @@ class RankingTests(unittest.TestCase):
         self.assertIsNone(self.report)
 
     def test_zero_games_still_produces_image_with_idle_players(self):
-        def collect(*, realname):
+        def collect(*, realname, target_date):
             return {'key': realname, 'nickname': realname, 'visible': True,
                     'star_up': 0, 'today_num': 0, 'details': []}
         with patch.object(ZFUNC, 'wzry_data', side_effect=collect):

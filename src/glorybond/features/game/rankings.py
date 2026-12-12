@@ -176,7 +176,7 @@ def rnk_process(rcv_msg, caller=None, show_zero=True, show_analyze=False, debug=
     gameinfo, errors, failed = [], [], set()
     for realname in userlist:
         try:
-            gameinfo.append(_zfunc_attr("wzry_data")(realname=realname))
+            gameinfo.append(_zfunc_attr("wzry_data")(realname=realname, target_date=report_date))
         except Exception as error:
             failed.add(realname)
             errors.append(build_traversal_error("rank.wzry_data", realname, {}, error))

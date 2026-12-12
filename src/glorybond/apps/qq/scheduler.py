@@ -116,10 +116,7 @@ def load_yesterday(imple_type=0):
     log_message("LOADLIST "+yesterday_date+".json")
     try:
         gameinfo=read_history_date(yesterday_date)
-        for item in gameinfo:
-            dmc.infolast[item['key']]={}
-            for key,value in item.items():
-                dmc.infolast[item['key']][key]=value
+        dmc.infolast = {item['key']: dict(item) for item in gameinfo}
     except FileNotFoundError:
         return
     except Exception as error:
@@ -132,8 +129,8 @@ def load_yesterday(imple_type=0):
     hour=bound_hour,
     minute=bound_minute-5,
     second=00,
-    coalesce=False,
-    max_instances=20,
+    coalesce=True,
+    max_instances=1,
     misfire_grace_time=3600,
     id="dump_today",
 )
@@ -144,10 +141,6 @@ async def dump_today():
         if isinstance(result, BaseException):
             raise result
     return results[0]
-# @scheduler.scheduled_job("cron", hour=bound_hour, minute=bound_minute+5, second=00, id="dump_today_dupli")
-# async def dump_today_dupli():
-#     return _dump_today_impl()
-
 def _dump_today_impl():
     from glorybond.time import time_sul
     from glorybond.features.facade import wzry_data
@@ -155,36 +148,27 @@ def _dump_today_impl():
 
     dump_date=time_sul().strftime("%Y-%m-%d")
     log_message("DUMPBEGIN "+dump_date+".json")
-    retry_time=3
-    gameinfo=[]
+    gameinfo = []
     failures = {}
-    while retry_time:
-        if (not gameinfo): visitfield=userlist
-        else: visitfield=list(dmc.DumpTodayFailedList)
-        for key in visitfield:
+    pending = list(userlist)
+    for attempt in range(3):
+        for key in pending:
             try:
-                gameinfo.append(
-                    wzry_data(
-                        realname=key,
-                        savepath=personal_history_path(dump_date, userlist[key]),
-                    )
-                )
+                gameinfo.append(wzry_data(
+                    realname=key, target_date=dump_date,
+                    savepath=personal_history_path(dump_date, userlist[key]),
+                ))
                 failures.pop(key, None)
-                if key in dmc.DumpTodayFailedList:
-                    dmc.DumpTodayFailedList.remove(key)
                 time.sleep(0.3)
             except Exception as error:
                 failures[key] = error
-                if (key not in dmc.DumpTodayFailedList):
-                    dmc.DumpTodayFailedList.append(key)
-        if (not dmc.DumpTodayFailedList):
+        pending = list(failures)
+        if not pending:
             break
-        time.sleep(10)
-        retry_time-=1
-    if (not retry_time): 
-        for error in failures.values():
-            report_exception(error, operation="每日战绩归档", partial=True)
-        dmc.DumpTodayFailedList=[]
+        if attempt < 2:
+            time.sleep(10)
+    for error in failures.values():
+        report_exception(error, operation="每日战绩归档", partial=True)
     filename = daily_history_path(dump_date)
     writerl(filename,gameinfo)
     log_message("DUMPEND "+dump_date+".json")

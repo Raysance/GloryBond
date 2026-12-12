@@ -514,14 +514,14 @@ class PersistenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ZFUNC._automation_job(job["id"])["status"], "cancelled")
         self.assertEqual(self.store.llen(ZFUNC.REDIS_KEY_MESSAGE_OUTBOUND_QUEUE), 0)
 
-    def test_disabled_owner_sleep_and_repair_do_not_trigger(self):
+    def test_disabled_owner_and_repair_do_not_trigger_but_export_window_does(self):
         self.save()
-        for target, name, value in ((ZFUNC, "get_battle_invisible_disabled_qids", ["100"]),
-                                     (ZTIME, "is_within_daily_time_window", True)):
-            with patch.object(target, name, return_value=value):
-                self.assertEqual(ZFUNC.automation_publish_event(event()), [])
+        with patch.object(ZFUNC, "get_battle_invisible_disabled_qids", return_value=["100"]):
+            self.assertEqual(ZFUNC.automation_publish_event(event()), [])
         with patch.object(ZFUNC.dmc, "repair", True):
             self.assertEqual(ZFUNC.automation_publish_event(event()), [])
+        with patch.object(ZTIME, "is_within_daily_time_window", return_value=True):
+            self.assertEqual(len(ZFUNC.automation_publish_event(event())), 1)
 
     async def test_custom_action_runs_through_explicit_catalogue(self):
         called = AsyncMock()

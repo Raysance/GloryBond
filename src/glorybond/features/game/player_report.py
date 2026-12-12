@@ -152,18 +152,14 @@ def single_process(received_message):
                 },
             )
         else:
+            today_sul_date = time_sul().strftime("%Y-%m-%d")
             gameinfo = _zfunc_attr("wzry_data")(
                 matching_name,
                 website_path,
                 sync_battle_visibility=True,
+                target_date=today_sul_date,
             )
-            today_sul_date = str(time_sul().strftime("%Y-%m-%d"))
-            current_history = read_history_date(today_sul_date) or []
-            current_history = [
-                item for item in current_history if item.get("key") != matching_name
-            ]
-            current_history.append(gameinfo)
-            write_daily_history_export(today_sul_date, current_history)
+            write_daily_history_export(today_sul_date, [gameinfo])
 
             battle_visible = gameinfo["visible"]
             last_battle_params = latest_battle_params(gameinfo["details"])

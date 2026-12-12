@@ -37,6 +37,8 @@ class SteamScheduleTests(unittest.IsolatedAsyncioTestCase):
                 options = {kw.arg: eval(compile(ast.Expression(kw.value), "cron", "eval"),
                                        {"bound_hour": 3, "bound_minute": 30}) for kw in cron.keywords}
                 self.assertEqual((options["hour"], options["minute"]), (3, 25))
+                self.assertEqual(options["max_instances"], 1)
+                self.assertTrue(options["coalesce"])
                 node.decorator_list = []
                 finished = []
 
@@ -84,7 +86,7 @@ class ArchiveErrorsTests(unittest.TestCase):
         files = import_project_module("glorybond.storage.files")
         source = ast.parse(Path("src/glorybond/apps/qq/scheduler.py").read_text())
         node = next(n for n in source.body if isinstance(n, ast.FunctionDef) and n.name == "_dump_today_impl")
-        scope = {"userlist": users, "dmc": SimpleNamespace(DumpTodayFailedList=[]),
+        scope = {"userlist": users, "dmc": SimpleNamespace(),
                  "time": SimpleNamespace(sleep=Mock()), "log_message": Mock(), "report_exception": Mock()}
         exec(compile(ast.Module(body=[node], type_ignores=[]), "archive", "exec"), scope)
         with patch.object(facade, "wzry_data", side_effect=outcomes) as fetch, \
@@ -103,7 +105,8 @@ class ArchiveErrorsTests(unittest.TestCase):
         scope["report_exception"].assert_not_called()
         self.assertEqual(fetch.call_count, 3)
         self.assertEqual(write.call_args.args[1], [{"key": "two"}, {"key": "one"}])
-        self.assertEqual(scope["dmc"].DumpTodayFailedList, [])
+        dates = {call.kwargs["target_date"] for call in fetch.call_args_list}
+        self.assertEqual(len(dates), 1)
 
     def test_exhausted_failure_reports_once_and_preserves_success(self):
         error = TimeoutError()

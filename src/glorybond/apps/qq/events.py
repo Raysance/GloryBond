@@ -20,7 +20,7 @@ driver = nonebot.get_driver()
 _all_messages = on_message(priority=0, block=False)
 
 from glorybond.apps.qq.ingress import capture_group_message
-from glorybond.apps.qq.rules import check_repair, check_sleep, get_validated_name as _get_validated_name, judge_bili_video_latest, judge_bili_video_mine, judge_bili_video_subscribe, judge_bili_video_unsubscribe, judge_bili_share, judge_player_client, judge_x_subscription, judge_x_subscription_admin, judge_bot_addressed, judge_direct_ai_request, judge_herostatistics_query, judge_honor_power_query, judge_not_duration_rank, judge_qid_blocked, judge_representative_battle_query, judge_super_command, judge_to_me, judge_live_watch, judge_unsuper
+from glorybond.apps.qq.rules import check_repair, get_validated_name as _get_validated_name, judge_bili_video_latest, judge_bili_video_mine, judge_bili_video_subscribe, judge_bili_video_unsubscribe, judge_bili_share, judge_player_client, judge_x_subscription, judge_x_subscription_admin, judge_bot_addressed, judge_direct_ai_request, judge_herostatistics_query, judge_honor_power_query, judge_not_duration_rank, judge_qid_blocked, judge_representative_battle_query, judge_super_command, judge_to_me, judge_live_watch, judge_unsuper
 
 
 def get_validated_name(event):
@@ -54,7 +54,6 @@ _kpl_push = on_keyword({"##kpl"},rule=judge_super_command,priority=1, block=True
 _bili_video_admin = on_keyword({"##bili"},rule=judge_super_command,priority=1, block=True)
 _x_subscription_admin = on_message(rule=Rule(judge_super_command, judge_x_subscription_admin), priority=1, block=True)
 
-_sleep_blocked = on_message(rule=Rule(judge_bot_addressed,check_sleep), priority=2, block=True)
 _blocked=on_message(rule=Rule(judge_bot_addressed,check_repair,judge_unsuper),priority=2, block=True)
 _bili_share = on_message(rule=judge_bili_share, priority=2, block=True)
 
@@ -253,13 +252,6 @@ async def f_blocked(event):
     log_message("AT UNDER REPAIR")
     add_msg(Message(f"🤖暂时离线，{qid2nick(event.get_user_id())}请稍等。"), event=event)
     await _blocked.finish()
-@_sleep_blocked.handle()
-async def f_sleep_blocked(event):
-    from glorybond.features.facade import qid2nick
-    from glorybond.time import minutes_until_daily_window_end
-    remaining_minutes = minutes_until_daily_window_end(bound_hour, bound_minute)
-    add_msg(Message(f"🤖暂时离线，{qid2nick(event.get_user_id())}请稍等，{remaining_minutes} 分钟后恢复"), event=event)
-    await _sleep_blocked.finish()
 @_execute.handle()
 async def f_execute(event):
     rcv_msg=event.get_plaintext().replace("##e","")

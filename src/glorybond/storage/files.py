@@ -1,6 +1,27 @@
 
 from glorybond.common import *
 import threading
+from contextlib import contextmanager
+
+_history_locks = {kind: [threading.Lock() for _ in range(64)] for kind in ("player", "day")}
+
+
+@contextmanager
+def history_update_lock(kind, identity):
+    """Serialize only conflicting collections/exports across threads and Bot/Web processes."""
+    import fcntl
+    import hashlib
+    from pathlib import Path
+
+    slot = int(hashlib.sha256(str(identity).encode()).hexdigest()[:8], 16) % 64
+    root = Path(data_root) / "history" / ".locks"
+    root.mkdir(parents=True, exist_ok=True)
+    with _history_locks[kind][slot], (root / f"{kind}-{slot}.lock").open("a") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 _bili_video_download_slots = threading.BoundedSemaphore(2)
 _bili_video_cache_locks = [threading.Lock() for _ in range(32)]
@@ -550,21 +571,48 @@ def battle_detail_exists(gameseq):
 
 def writerl(filepath,data):
     descriptor = classify_postgres_archive_path(filepath)
-    if descriptor and not postgres_archive_json:
+    if descriptor and descriptor["kind"] == "history":
+        with history_update_lock("day", descriptor["date"]):
+            data = _merge_history_players(read_history_date(descriptor["date"]) or [], data)
+            return _write_json_archive(filepath, data, descriptor)
+    return _write_json_archive(filepath, data, descriptor)
+
+
+def _merge_history_players(previous, updates):
+    """Keep absent players and reject older observations from overlapping batches."""
+    merged = {str(row.get("key") or row.get("id")): row for row in previous if isinstance(row, dict)}
+    for row in updates:
+        key = str(row.get("key") or row.get("id"))
+        old = merged.get(key, {})
+        if row.get("collected_at", 0) >= old.get("collected_at", 0):
+            merged[key] = row
+    return list(merged.values())
+
+
+def _write_json_archive(filepath, data, descriptor):
+    if descriptor:
         sync_result = _sync_postgres_archive(filepath, data)
-        if sync_result is not False:
+        if sync_result is not False and not postgres_archive_json:
             return None
+    # Readers see either the old document or the complete replacement. Failed
+    # serialization/write leaves the old document intact and reaches the caller.
+    import tempfile
+    parent_dir = os.path.dirname(os.path.abspath(str(filepath)))
+    os.makedirs(parent_dir, exist_ok=True)
+    temporary = None
     try:
-        parent_dir = os.path.dirname(str(filepath))
-        if parent_dir:
-            os.makedirs(parent_dir, exist_ok=True)
-        with open(filepath, 'w', encoding='utf-8') as file:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=parent_dir,
+                                         prefix=".json-", delete=False) as file:
+            temporary = file.name
             json.dump(data, file, ensure_ascii=False, indent=4)
-        if descriptor:
-            _sync_postgres_archive(filepath, data)
-        return None
-    except Exception:
-        return None
+            file.flush()
+            os.fsync(file.fileno())
+        mode = os.stat(filepath).st_mode & 0o777 if os.path.exists(filepath) else 0o640
+        os.chmod(temporary, mode)
+        os.replace(temporary, filepath)
+    finally:
+        if temporary and os.path.exists(temporary):
+            os.unlink(temporary)
 
 
 def classify_postgres_archive_path(filepath):

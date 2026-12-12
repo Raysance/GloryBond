@@ -71,12 +71,10 @@ def agent_register_automation_action(name, **spec):
 
 
 def automation_owner_allowed(rule, *, disabled=None):
-    from glorybond.time import is_within_daily_time_window
     owner = str(rule["owner_id"])
     return (automation_policy().enabled and confs.get("QQAgent", {}).get("enabled", True)
         and owner in {str(value) for value in qid.values()}
         and owner not in (set(get_battle_invisible_disabled_qids()) if disabled is None else disabled)
-        and not is_within_daily_time_window(bound_hour, bound_minute, window_seconds=600)
         and (not dmc.repair or owner == str(confs["QQBot"]["super_qid"])))
 
 

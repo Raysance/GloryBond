@@ -315,15 +315,12 @@ class BiliCompressionTests(unittest.IsolatedAsyncioTestCase):
 
 
 class BiliRoutingTests(unittest.IsolatedAsyncioTestCase):
-    async def test_auto_parse_respects_disable_sleep_and_repair(self):
+    async def test_auto_parse_respects_disable_and_repair(self):
         source = event([segment("text", text=URL)], URL)
-        with patch.object(RULES, "check_sleep", new=AsyncMock(return_value=False)), \
-             patch.object(RULES.dmc, "repair", False), \
+        with patch.object(RULES.dmc, "repair", False), \
              patch.object(ZFUNC, "get_battle_invisible_disabled_qids", return_value=[]):
             self.assertTrue(await RULES.judge_bili_share(source))
             with patch.object(ZFUNC, "get_battle_invisible_disabled_qids", return_value=["10001"]):
-                self.assertFalse(await RULES.judge_bili_share(source))
-            with patch.object(RULES, "check_sleep", new=AsyncMock(return_value=True)):
                 self.assertFalse(await RULES.judge_bili_share(source))
             with patch.object(RULES.dmc, "repair", True), patch.object(RULES, "judge_unsuper", new=AsyncMock(return_value=True)):
                 self.assertFalse(await RULES.judge_bili_share(source))
