@@ -18,7 +18,7 @@ def render_daily_report(data, avatars=None):
     row_h = 68
     start = 418
     table_end = start + len(rows) * row_h
-    height = table_end + 124
+    height = table_end + 48
     image = Image.new('RGB', (1600 * scale, height * scale), BG)
     draw = ImageDraw.Draw(image)
     fonts = {}
@@ -138,8 +138,4 @@ def render_daily_report(data, avatars=None):
                                zip(elapsed_parts(row['last_offline']), '天时分秒')) if row.get('last_offline') else '—'
         text(1385, y + 50, '上次离线 ' + offline_text,
              17, MUTED, anchor='mm')
-    y = start + len(rows) * row_h + 28
-    line(56, y, 1544, y, '#DCE5E1')
-    text(56, y + 24, '未打间隔依据已收录对局，缺档不代表没玩；上次离线不代表当前离线；— 为未取得。', 20, MUTED)
-    text(56, y + 59, '统计截至 ' + data['asof_text'] + '（北京时间）；汇总仅计已取得数据，把数按玩家累计。', 20, MUTED)
     return image.resize((1600, height), Image.Resampling.LANCZOS)

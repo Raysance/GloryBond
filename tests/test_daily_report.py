@@ -116,7 +116,7 @@ class DailyReportTests(unittest.TestCase):
             report = self.build(players, {'alpha': {'last_game_epoch': 1000000000}})
             image = DRAW.render_daily_report(report, {'alpha': Image.new('RGB', (20, 20), 'red')})
             self.assertEqual(image.width, 1600)
-            self.assertGreater(image.height, 500)
+            self.assertGreater(image.height, 400)
             self.assertEqual(image.getpixel((0, 0)), (255, 255, 255))
         with tempfile.TemporaryDirectory() as root, patch.object(ZFILE, 'temp_path', root):
             first = ZFILE.save_daily_report_image(image)
