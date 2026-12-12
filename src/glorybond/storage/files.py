@@ -557,6 +557,11 @@ def read_hero_rank(target_date):
     return readerl(os.path.join(data_root, "herorank", f"{target_date}.json"))
 
 
+def retry_hero_rank_archive(target_date, payload):
+    """Retry a cached ranking's database write without changing its recovery file."""
+    return _sync_postgres_archive(hero_rank_archive_path(target_date), payload)
+
+
 def battle_detail_exists(gameseq):
     """Check PostgreSQL first and retain compatibility with the JSON archive."""
     try:

@@ -12,6 +12,7 @@ import json
 import random
 import time
 import asyncio
+import threading
 # from apscheduler.schedulers.background import BackgroundScheduler
 # from apscheduler.util import timezone
 
@@ -19,6 +20,9 @@ import nonebot
 from nonebot_plugin_apscheduler import scheduler
 from nonebot.adapters.onebot.v11 import MessageSegment
 from apscheduler.executors.pool import ThreadPoolExecutor, ProcessPoolExecutor
+
+_news_cache_lock = threading.Lock()
+_hero_rank_cache_lock = threading.Lock()
 
 
 @nonebot.get_driver().on_startup
@@ -226,14 +230,14 @@ async def notify_msg():
         add_msg(final_msg, msg_type="group", to_id=confs["QQBot"]["group_qid"])
 
 
-@scheduler.scheduled_job("cron", hour=6, minute=00,second=00, id="fetch_news")
+@scheduler.scheduled_job("cron", hour=6, minute=00,second=00, id="fetch_news", max_instances=1, coalesce=True)
 async def fetch_news():
-    return _fetch_news_impl()
+    return await asyncio.to_thread(_fetch_news_impl)
 
 
-@scheduler.scheduled_job("cron", hour=6, minute=30,second=00, id="fetch_herorank")
+@scheduler.scheduled_job("cron", hour=6, minute=30,second=00, id="fetch_herorank", max_instances=1, coalesce=True)
 async def fetch_herorank():
-    return _fetch_herorank_impl()
+    return await asyncio.to_thread(_fetch_herorank_impl)
 
 @scheduler.scheduled_job("cron", hour=7, minute=00,second=00, id="fetch_hero_tier")
 async def fetch_hero_tier():
@@ -320,34 +324,47 @@ def _fetch_news_impl():
     from glorybond.time import date_r
     from glorybond.storage.files import file_exist, news_text_path, readera, writera
 
-    log_message("FETCH_NEWS")
-
-    current_date = date_r()
-    file_path = news_text_path(current_date)
-
-    if file_exist(file_path):
-        dmc.today_news = readera(file_path)
-    else:
-        dmc.today_news = ark_api(fetch_news_pmpt)
-        writera(file_path, dmc.today_news)
+    with _news_cache_lock:
+        log_message("FETCH_NEWS")
+        current_date = date_r()
+        file_path = news_text_path(current_date)
+        cached = readera(file_path) if file_exist(file_path) else ""
+        if isinstance(cached, str) and cached.strip():
+            dmc.today_news = cached
+            return None
+        # An unavailable new day must not display yesterday's in-memory news.
+        dmc.today_news = ""
+        news = ark_api(fetch_news_pmpt)
+        if not isinstance(news, str) or not news.strip():
+            raise RuntimeError("每日游戏新闻获取未返回正文")
+        writera(file_path, news)
+        dmc.today_news = news
     return None
 
 
 def _fetch_herorank_impl():
     from glorybond.integrations.api import wzry_get_official
     from glorybond.time import date_r
-    from glorybond.storage.files import hero_rank_archive_path, read_hero_rank, writerl
+    from glorybond.storage.files import file_exist, hero_rank_archive_path, read_hero_rank, retry_hero_rank_archive, writerl
 
-    current_date = date_r()
-    file_path = hero_rank_archive_path(current_date)
-
-    stored_rank = read_hero_rank(current_date)
-    if stored_rank:
-        dmc.herorank = stored_rank
-    else:
-        for _, rankId in hero_ranklist_rankids.items():
-            dmc.herorank[rankId] = wzry_get_official(reqtype="heroranklist", rankId=rankId, rankSegment=4)
-        writerl(file_path, dmc.herorank)
+    with _hero_rank_cache_lock:
+        current_date = date_r()
+        file_path = hero_rank_archive_path(current_date)
+        stored_rank = read_hero_rank(current_date)
+        if stored_rank:
+            if file_exist(file_path):
+                # Retry archiving today's emergency copy without another API call.
+                retry_hero_rank_archive(current_date, stored_rank)
+            dmc.herorank = stored_rank
+        else:
+            ranks = {}
+            for rank_id in dict.fromkeys(hero_ranklist_rankids.values()):
+                rank = wzry_get_official(reqtype="heroranklist", rankId=rank_id, rankSegment=4)
+                if not isinstance(rank, dict):
+                    raise RuntimeError("英雄榜采集未返回有效榜单")
+                ranks[str(rank_id)] = rank
+            writerl(file_path, ranks)
+            dmc.herorank = ranks
 
     return None
 

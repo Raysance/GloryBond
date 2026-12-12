@@ -341,7 +341,7 @@ def ark_api(user_query): # 火山引擎-豆包联网模型
     if chat_api_config.get('protocol') == 'openai_responses':
         return _openai_response_create(user_query, 120, None, web_search=True)['content']
     try:
-        client = OpenAI(api_key=confs["QQBot"]["ark_key"], base_url=ark_model_url)
+        client = OpenAI(api_key=confs["QQBot"]["ark_key"], base_url=ark_model_url, max_retries=0)
 
         response = client.responses.create(
             model=confs["QQBot"]["ark_responses_model"],
@@ -351,7 +351,7 @@ def ark_api(user_query): # 火山引擎-豆包联网模型
             include=["reasoning.encrypted_content"],
             tools=[{"type": "web_search"}],
             tool_choice="auto",
-            timeout=30,
+            timeout=120,
         )
     except Exception as e:
         try:

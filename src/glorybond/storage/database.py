@@ -641,16 +641,21 @@ def read_hero_tier_date(snapshot_date):
 def replace_hero_rank_date(snapshot_date, payload, source_path=None):
     if not isinstance(payload, dict):
         raise ValueError("hero rank payload must be an object")
+    # JSON object keys are strings, while older collectors also inserted integer
+    # keys into a loaded cache. Match JSON's last-value semantics before SQL so
+    # one logical rank cannot collide with itself or duplicate its entries.
+    ranks = {}
+    for raw_id, rank_payload in payload.items():
+        rank_id = _as_int(raw_id)
+        if rank_id is not None and isinstance(rank_payload, dict):
+            ranks[rank_id] = rank_payload
     snapshot_date = _date_text(snapshot_date)
     snapshot_count = 0
     entry_count = 0
     with _connect() as connection:
         with connection.cursor() as cursor:
             cursor.execute("DELETE FROM hok.hero_rank_snapshots WHERE snapshot_date = %s", (snapshot_date,))
-            for rank_id_raw, rank_payload in payload.items():
-                rank_id = _as_int(rank_id_raw)
-                if rank_id is None or not isinstance(rank_payload, dict):
-                    continue
+            for rank_id, rank_payload in ranks.items():
                 cursor.execute(
                     """
                     INSERT INTO hok.hero_rank_snapshots (
