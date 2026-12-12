@@ -388,6 +388,23 @@ class BiliSubscriptionVideoTests(unittest.TestCase):
         self.assertIn("分P：2/3 · 第二集", text)
         self.assertNotIn("1970", text)
 
+    def test_subscription_and_latest_native_video_keep_original_bracketed_heading(self):
+        metadata = {**METADATA, 'page': 2, 'page_count': 3, 'part': '第二集'}
+        with patch.dict(ZFUNC.confs, {"BiliVideo": {}}), \
+             patch.object(FILES, "cached_bili_video", return_value=Path("/tmp/video.mp4")), \
+             patch.object(FILES, "read_bili_video_metadata", return_value=metadata):
+            for result in (BUSINESS._bili_video_format_push_message('示例UP', {'bvid': BV}, []),
+                           BUSINESS._bili_video_format_latest_message('示例UP', {'bvid': BV})):
+                self.assertTrue(result.text.startswith(
+                    f"B站订阅视频推送\n【{METADATA['title']}】\n示例UP · 2024-01-01 08:00:00\n"))
+                self.assertIn('时长：5:01', result.text)
+                self.assertIn('分P：2/3 · 第二集', result.text)
+                self.assertIn('[CQ:video,', result.video)
+                self.assertNotIn('标题：', result.text)
+        text = BUSINESS.format_video_metadata({**metadata, 'published_at': None}, subscription=True)
+        self.assertIn('示例UP · 未知', text)
+        self.assertNotIn('1970', text)
+
     def test_failed_download_or_rejected_queue_keeps_subscription_pending(self):
         from tests.test_bili_video_subscription import FakeRedis
         redis = FakeRedis()

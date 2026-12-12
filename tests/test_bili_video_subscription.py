@@ -108,7 +108,7 @@ class BiliVideoSubscriptionTests(unittest.TestCase):
                 "up_mid": "123",
             }
         ]
-        ZFUNC.bili_video_download_message = lambda reference: "[CQ:video,file=file:///tmp/test.mp4]"
+        ZFUNC.bili_video_download_message = lambda reference, **kwargs: "[CQ:video,file=file:///tmp/test.mp4]"
         ZFUNC._bili_video_send_group_message = lambda message, **kwargs: sent.append(message) or 1
         try:
             result = ZFUNC.bili_video_check_and_push(debug=True)

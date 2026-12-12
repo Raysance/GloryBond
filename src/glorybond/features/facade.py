@@ -2042,7 +2042,7 @@ def _bili_video_send_group_message(message, *, metadata=None):
     return add_msg(message, msg_type="group", to_id=confs["QQBot"]["group_qid"], metadata=metadata)
 
 
-def bili_video_download_message(reference):
+def bili_video_download_message(reference, *, subscription=False):
     from glorybond.integrations.api import BiliVideoError, resolve_video_reference
     from glorybond.storage.files import cached_bili_video, read_bili_video_metadata
     from glorybond.apps.qq.messages import VideoWithMetadata
@@ -2062,7 +2062,7 @@ def bili_video_download_message(reference):
     path = cached_bili_video(canonical, max_size_mb=size, timeout_seconds=timeout,
                              max_height=height, target_size_mb_per_5min=budget,
                              max_output_size_mb=output_size)
-    return VideoWithMetadata(format_video_metadata(read_bili_video_metadata(path)),
+    return VideoWithMetadata(format_video_metadata(read_bili_video_metadata(path), subscription=subscription),
                              str(MessageSegment.video(path.as_uri())))
 
 

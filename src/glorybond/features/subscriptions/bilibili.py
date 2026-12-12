@@ -214,7 +214,7 @@ def _bili_video_page_link(up_name, video):
     })
 
 
-def format_video_metadata(metadata):
+def format_video_metadata(metadata, *, subscription=False):
     from glorybond.time import epoch_to_text
 
     def label(value, fallback):
@@ -225,9 +225,11 @@ def format_video_metadata(metadata):
         time_text = epoch_to_text(published, timezone_name="Asia/Shanghai") if published and published > 0 else None
     except (ValueError, TypeError, OverflowError, OSError):
         time_text = None
-    lines = ["标题：" + label(metadata.get("title"), "未知"),
-             "作者：" + label(metadata.get("author"), "未知"),
-             "发布时间：" + (time_text or "未知")]
+    title = label(metadata.get("title"), "未知")
+    author = label(metadata.get("author"), "未知")
+    lines = (["B站订阅视频推送", f"【{title}】", f"{author} · {time_text or '未知'}"]
+             if subscription else ["标题：" + title, "作者：" + author,
+                                   "发布时间：" + (time_text or "未知")])
     duration = metadata.get("duration", 0)
     if type(duration) is int and duration > 0:
         hours, remainder = divmod(duration, 3600)
@@ -242,7 +244,7 @@ def _bili_video_format_video_message(up_name, video):
     from glorybond.integrations.api import BiliVideoError
 
     try:
-        return _zfunc_attr("bili_video_download_message")(video.get("bvid") or video.get("url"))
+        return _zfunc_attr("bili_video_download_message")(video.get("bvid") or video.get("url"), subscription=True)
     except BiliVideoError as error:
         if error.code != "size":
             raise
