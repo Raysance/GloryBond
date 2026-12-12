@@ -338,11 +338,26 @@ async def _send_queued_message(bot, payload, *, observe=True):
         raise
     _record_watch_lineup_outcome(payload, result=result)
     _record_watch_report_outcome(payload, result=result)
+    await _record_poke_battle_receipt(bot, payload, result)
     await _record_agent_run_receipt(bot, payload, result)
     if observe:
         await _automation_sent(payload, result)
         await _record_task_receipt(payload, result)
     return result
+
+
+async def _record_poke_battle_receipt(bot, payload, result):
+    if not payload.get("poke_battle") or _confirmed_message_id(result) is None:
+        return
+    from glorybond.storage.poke_battles import record_sent
+
+    try:
+        await asyncio.to_thread(record_sent, bot.self_id, payload["type"], payload["toid"],
+                                payload["poke_battle"], _confirmed_message_id(result))
+    except Exception as error:
+        # The report was already delivered: diagnose the state write, never resend.
+        log_message("POKE_BATTLE_RECEIPT_FAILED: error_type=" + type(error).__name__)
+        _report_delivery_error(error, payload, operation="登记戳一戳待分析战绩")
 
 
 def _record_watch_lineup_outcome(payload, *, result=None, error=None):
@@ -491,12 +506,12 @@ async def message_sender_loop():
 
 
 
-def add_msg(content, *, event=None, msg_type=None, to_id=None, task_id=None, metadata=None):
+def add_msg(content, *, event=None, msg_type=None, to_id=None, task_id=None, metadata=None, poke_battle=None):
     return _enqueue_payload(_message_payload(content, event=event, msg_type=msg_type, to_id=to_id,
-                                             task_id=task_id, metadata=metadata))
+                                             task_id=task_id, metadata=metadata, poke_battle=poke_battle))
 
 
-def _message_payload(content, *, event=None, msg_type=None, to_id=None, task_id=None, metadata=None):
+def _message_payload(content, *, event=None, msg_type=None, to_id=None, task_id=None, metadata=None, poke_battle=None):
     from glorybond.apps.qq.messages import VideoWithMetadata
     from glorybond.apps.qq.interval_jobs import current_interval_job
     resolved_type, resolved_id = _resolve_destination(event=event, msg_type=msg_type, to_id=to_id)
@@ -512,6 +527,9 @@ def _message_payload(content, *, event=None, msg_type=None, to_id=None, task_id=
         payload.update(kind="video_with_metadata", caption=str(MessageSegment.text(content.text)))
     if metadata:
         payload["automation_metadata"] = dict(metadata)
+    if poke_battle is not None:
+        from glorybond.storage.poke_battles import normalize_reference
+        payload["poke_battle"] = normalize_reference(poke_battle)
     if resolved_type == "group" and current_interval_job.get() and (metadata or {}).get("source") != "diagnostic":
         payload["interval_job_id"] = current_interval_job.get()
     return _bind_task_id(payload, task_id)
@@ -682,7 +700,8 @@ def add_watch_report_msg(job, battle):
     from glorybond.storage.watch_reports import finish
 
     payload = _prepare_automation_payload(_message_payload(battle_reply_message(battle),
-        msg_type=job["scope"][1], to_id=job["scope"][2], metadata={"source": "watch_report"}))
+        msg_type=job["scope"][1], to_id=job["scope"][2], metadata={"source": "watch_report"},
+        poke_battle=battle.get("poke_battle")))
     payload["watch_report_key"] = job["key"]
     return finish(job, payload=payload)
 

@@ -40,7 +40,7 @@ def latest_battle_params(details):
 
 
 def single_process(received_message):
-    from glorybond.time import calc_gap, current_timestamp, stamp_to_time, time_delta, time_r, time_r_delta, time_sul, time_to_str
+    from glorybond.time import calc_gap, current_timestamp, stamp_to_time, time_delta, time_r, time_r_delta, time_sul
 
     message = ""
     poke_names = []
@@ -163,11 +163,6 @@ def single_process(received_message):
 
             battle_visible = gameinfo["visible"]
             last_battle_params = latest_battle_params(gameinfo["details"])
-            dmc.LastBtlMsgStatus = bool(last_battle_params)
-            if last_battle_params:
-                dmc.LastBtlParams = last_battle_params
-                dmc.LastBtlRoleId = roleidlist[matching_name]
-                dmc.LastBtlMsgTime = time_to_str(time_r())
             if gameinfo["gaming_info"]:
                 dmc.spoiler_cache = {
                     "time": current_timestamp(),

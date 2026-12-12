@@ -88,6 +88,8 @@ class ResonanceSharingTests(unittest.TestCase):
         exec(compile(ast.Module(body=[handler], type_ignores=[]), '<share consumer>', 'exec'), scope)
         asyncio.run(scope[handler.name]())
         scope['add_msg'].assert_called_once()
+        self.assertEqual(scope['add_msg'].call_args.kwargs['poke_battle'], params)
+        self.assertIn('戳一戳 来评估两方实力', scope['add_msg'].call_args.args[0])
 
     def test_image_contains_skill_rows_with_missing_scores_and_team_stats(self):
         detail = detail_fixture()

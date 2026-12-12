@@ -93,6 +93,7 @@ class PlayerReportEventTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(summary["text"], "单人正文")
         self.assertEqual(summary["battle_roleid"], 42)
         self.assertEqual(battle["text"], "单局正文")
+        self.assertEqual(battle["poke_battle"], {"gameseq": "1", "roleid": 42})
         self.assertEqual(battle["image_path"], "/tmp/battle.png")
         self.assertFalse(calls[0]["strict_filter"])
         self.assertTrue(calls[0]["gen_image"])

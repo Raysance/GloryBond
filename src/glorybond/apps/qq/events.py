@@ -585,7 +585,7 @@ async def f_single(bot,event):
         report_exception(error, operation='个人战绩查询', event=event)
         return
     if battle:
-        add_msg(battle_reply_message(battle), event=event)
+        add_msg(battle_reply_message(battle), event=event, poke_battle=battle["poke_battle"])
 @_btlview.handle()
 async def f_btlview(bot,event):
     from glorybond.apps.qq.handlers.player_reports import battle_view_reply

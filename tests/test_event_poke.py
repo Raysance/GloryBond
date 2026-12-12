@@ -1,4 +1,3 @@
-import datetime
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -7,7 +6,7 @@ from tools.debugger import import_project_module
 
 
 POKE = import_project_module("glorybond.apps.qq.handlers.poke")
-ZTIME = import_project_module("glorybond.time")
+STORE = import_project_module("glorybond.storage.poke_battles")
 FUNCS = import_project_module("glorybond.features.facade")
 GEN = import_project_module("glorybond.rendering.gen_emoji_image")
 
@@ -25,15 +24,15 @@ class PokeEventHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.saved = {
             name: getattr(POKE.dmc, name)
             for name in (
-                "repair", "RTMPStatus", "LastBtlMsgStatus",
-                "LastBtlMsgTime", "LastBtlMsgCoolDownTime", "EmojiImageProb",
+                "repair", "RTMPStatus", "EmojiImageProb",
             )
         }
         POKE.dmc.repair = False
         POKE.dmc.RTMPStatus = False
-        POKE.dmc.LastBtlMsgStatus = False
         POKE.dmc.EmojiImageProb = 0
-        POKE.dmc.LastBtlMsgCoolDownTime = "2000-01-01 00:00:00"
+        claim = patch.object(STORE, "claim", return_value={"kind": "none"})
+        self.claim = claim.start()
+        self.addCleanup(claim.stop)
         context = patch.object(FUNCS, "poke_chat_context", return_value=[])
         self.context = context.start()
         self.addCleanup(context.stop)
@@ -61,11 +60,41 @@ class PokeEventHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await POKE.group_poke_reply(EventStub()), {"kind": "blocked"})
 
     async def test_cooldown_suppresses_reply(self):
-        now = datetime.datetime.now()
-        POKE.dmc.LastBtlMsgCoolDownTime = ZTIME.time_to_str(
-            now + datetime.timedelta(minutes=1)
-        )
+        self.claim.return_value = {"kind": "cooldown"}
         self.assertEqual(await POKE.group_poke_reply(EventStub()), {"kind": "none"})
+
+    async def test_pending_battle_precedes_greeting_and_image_generation_in_its_scope(self):
+        reference = dict(gameSvrId="3", relaySvrId="-2147483647", gameseq="12345", pvptype=1, roleid=22)
+        self.claim.return_value = {"kind": "battle", "reference": reference}
+        for group in (None, 200):
+            event = EventStub()
+            event.group_id = group
+            with patch.object(FUNCS, "battle_power_process", return_value=("底蕴", "/tmp/power.png", None, {})) as power, \
+                 patch.object(POKE, "_text_reply") as text, patch.object(POKE.random, "random") as random:
+                result = await POKE.group_poke_reply(event)
+            self.assertEqual((result["kind"], result["text"], result["image_path"]), ("battle", "底蕴", "/tmp/power.png"))
+            self.assertFalse(result["with_ai_analysis"])
+            self.claim.assert_called_with(10, "group" if group else "private", group or "10001")
+            power.assert_called_once_with(**reference, spoiler_info={}, with_ai_analysis=False)
+            text.assert_not_called()
+            random.assert_not_called()
+
+    async def test_state_and_power_failures_never_fall_through_to_random_interaction(self):
+        with patch.object(POKE, "_text_reply") as text, patch.object(POKE.random, "random") as random:
+            self.claim.side_effect = RuntimeError("state unavailable")
+            self.assertEqual((await POKE.group_poke_reply(EventStub()))["kind"], "error")
+            self.claim.side_effect = None
+            self.claim.return_value = {"kind": "battle", "reference": {"gameseq": "123"}}
+            with patch.object(FUNCS, "battle_power_process", side_effect=RuntimeError("power unavailable")):
+                self.assertEqual((await POKE.group_poke_reply(EventStub()))["kind"], "error")
+            text.assert_not_called()
+            random.assert_not_called()
+
+    async def test_live_screenshot_keeps_priority_without_consuming_pending_battle(self):
+        with patch.object(POKE.dmc, "RTMPStatus", True), \
+             patch.object(POKE.dmc, "RTMPListener", SimpleNamespace(screenshot=lambda: False)):
+            self.assertEqual((await POKE.group_poke_reply(EventStub()))["text"], "最快10秒ob一次")
+        self.claim.assert_not_called()
 
     async def test_successful_emoji_generation_keeps_the_original_group_scope(self):
         POKE.dmc.EmojiImageProb = 1

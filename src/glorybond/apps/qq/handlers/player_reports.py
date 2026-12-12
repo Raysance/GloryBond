@@ -78,7 +78,8 @@ async def single_last_battle_reply(summary):
     )
     if not text:
         return None
-    return {"text": text, "image_path": image_path, "map_name": map_name}
+    return {"text": text, "image_path": image_path, "map_name": map_name,
+            "poke_battle": {**summary["battle_params"], "roleid": summary["battle_roleid"]}}
 
 
 def _view_time_gap(message):

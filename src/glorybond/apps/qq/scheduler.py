@@ -383,10 +383,11 @@ async def run_web_shared_btls_processor():
         snd_msg =   "───来自网页分享───\n\n"
         btl_msg, pic_path, mapname = await asyncio.to_thread(
             btldetail_process, **params, gen_image=True, show_profile=True, from_web=True, strict_filter=False)
-        snd_msg += MessageSegment.text(btl_msg)+MessageSegment.image(pic_path)
+        if not btl_msg or not pic_path:
+            raise RuntimeError("网页分享的对局战绩未生成")
+        snd_msg += MessageSegment.text(btl_msg + "\n\n戳一戳 来评估两方实力")+MessageSegment.image(pic_path)
         snd_msg += "\n\n───来自网页分享───"
-        # add_msg(snd_msg, msg_type="private", to_id=confs["QQBot"]["super_qid"])
-        add_msg(snd_msg, msg_type="group", to_id=confs["QQBot"]["group_qid"])
+        add_msg(snd_msg, msg_type="group", to_id=confs["QQBot"]["group_qid"], poke_battle=params)
     except Exception as e:
         report_exception(e, operation="网页战绩分享")
 

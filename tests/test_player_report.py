@@ -56,7 +56,7 @@ class PlayerReportTests(unittest.TestCase):
             [0, []],
         )
 
-    def test_current_report_keeps_return_contract_and_last_battle_state(self):
+    def test_current_report_returns_battle_without_arming_global_poke_state(self):
         originals = {
             "userlist": PLAYER_REPORT.userlist,
             "roleidlist": PLAYER_REPORT.roleidlist,
@@ -172,7 +172,7 @@ class PlayerReportTests(unittest.TestCase):
         self.assertEqual(poke_names, ["Alice"])
         self.assertTrue(battle_exists)
         self.assertEqual(last_params, {"gameseq": "-123", "gameSvrId": "", "relaySvrId": "", "pvptype": 0})
-        self.assertEqual(last_state, (last_params, 111, True))
+        self.assertEqual(last_state, (originals["last_battle_params"], originals["last_battle_roleid"], originals["last_battle_status"]))
         mode_check.assert_not_called()
         self.assertEqual(roleid, 111)
         self.assertEqual(len(daily_writes), 1)

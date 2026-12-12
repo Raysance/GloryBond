@@ -148,6 +148,27 @@ class WatchReportTests(unittest.IsolatedAsyncioTestCase):
         payload = self.queue()[0]
         self.assertEqual((payload['type'], payload['toid']), ('private', 9))
 
+    async def test_completed_watch_report_enables_poke_for_the_exact_delivered_battle(self):
+        from glorybond.storage import poke_battles
+        from glorybond.apps.qq.handlers.poke import group_poke_reply
+        self.offer(); self.accept(); self.queue()
+        with patch.object(facade, 'wzry_get_official', return_value={'list': [ROW]}), \
+             patch.object(facade, 'btldetail_process', return_value=(
+                 '最后一局 测试\n戳一戳 来评估两方实力', '/tmp/battle.png', '排位赛')):
+            await handler.check_pending_reports()
+        payload, = self.queue()
+        self.assertTrue(payload['content'].startswith('观战对局战绩'))
+        self.assertEqual(payload['poke_battle'], {**PARAMS, 'roleid': 22})
+        self.assertEqual(poke_battles.claim(1, 'group', 8), {'kind': 'none'})
+        bot = SimpleNamespace(self_id='1', send_group_msg=AsyncMock(return_value={'message_id': 12}))
+        await sender._send_queued_message(bot, payload, observe=False)
+        event = SimpleNamespace(self_id=1, target_id=1, group_id=8, get_user_id=lambda: '10')
+        with patch.object(rules.dmc, 'RTMPStatus', False), \
+             patch.object(facade, 'battle_power_process', return_value=('底蕴', '/tmp/power.png', None, {})) as power:
+            result = await group_poke_reply(event)
+        power.assert_called_once_with(**PARAMS, roleid=22, spoiler_info={}, with_ai_analysis=False)
+        self.assertEqual(result['kind'], 'battle')
+
     def test_enqueue_failure_does_not_mark_report_as_queued(self):
         from glorybond.config.settings import REDIS_KEY_MESSAGE_OUTBOUND_QUEUE
         self.offer(); self.accept(); self.queue()
