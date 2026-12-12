@@ -157,6 +157,22 @@ def wzry_data(realname,savepath=None,target_userid=None,target_roleid=None,targe
         return {**result, "snapshot_date": date, "collected_at": collected_at}
 
 
+def _profile_peak_score(profile):
+    """Project the existing Camp profile score; missing values have no default score."""
+    for module in (profile.get("head") or {}).get("mods", []):
+        if module.get("modId") != 702:
+            continue
+        value = module.get("content")
+        if isinstance(value, bool) or value is None:
+            return None
+        try:
+            score = int(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        return score if score >= 0 and str(value).strip() == str(score) else None
+    return None
+
+
 def _wzry_data_impl(realname, savepath, target_userid, target_roleid, target_date, sync_battle_visibility):
     runtime = _runtime()
     def get_star_today_most_recent(today_details):
@@ -349,6 +365,7 @@ def _wzry_data_impl(realname, savepath, target_userid, target_roleid, target_dat
     return {"id":userid,"roleid":roleid,"key":realname,"nickname":nickname,"date":str(real_date),"today_num":today_num,"rank_name":rankName,"rank_star":rankStar,"total_num":totalNum,"up_tourna":today_up_tourna,"up_peak":today_up_peak,"map_cnt":today_game_cnt,"btl_aver":today_btl_aver,"btl_contribute_aver":today_btl_contribute_aver,"rank":rankName,"star":starNum,"star_up":starUp,"peak_up":peakUp,"details":today_details,"gaming_info":gaming_info,"visible":BtlVisible,"unaccessible_battles":unaccessible_battles,
             "source_warnings": btlist_data.get("sourceWarnings", []), "client_added": btlist_data.get("clientAdded", 0),
             "profile_available": profile_available, "avatar_url": roleInfo.get("roleIcon"),
+            "peak_score": _profile_peak_score(profile_data) if profile_available else None,
             "last_offline_timestamp": roleInfo.get("offlineTime") if profile_available else None}
 
 def battle_list_web_payload(payload):

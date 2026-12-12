@@ -14,6 +14,7 @@ DRAW = import_project_module('glorybond.rendering.gen_daily_report')
 ZFILE = import_project_module('glorybond.storage.files')
 ZAPI = import_project_module('glorybond.integrations.api')
 STATIC = import_project_module('glorybond.config.settings')
+PLAYER_DATA = import_project_module('glorybond.features.game.player_data')
 
 
 class DailyReportTests(unittest.TestCase):
@@ -55,6 +56,29 @@ class DailyReportTests(unittest.TestCase):
         self.assertEqual((row['games'], row['peak'], row['stars']), (0, 0, 0))
         self.assertEqual(row['last'], 1900000000)
 
+    def test_current_peak_and_rank_use_profile_not_daily_changes_or_old_battles(self):
+        row = self.build([self.player(peak_score='1820', rank_name='荣耀王者', rank_star=53,
+                                      star_up=-2, details=[{'MapType': -1,
+                                          'PeakGradeBeforeGame': 1700, 'PeakGradeAfterGame': 1720}])])['rows'][0]
+        self.assertEqual((row['peak_score'], row['current_rank']), (1820, '荣耀王者 53星'))
+        self.assertEqual((row['peak'], row['stars']), (20, -2))
+        for state, failed in (({'profile_available': False}, ()), ({'visible': False}, ()), ({}, ('alpha',))):
+            row = self.build([self.player(peak_score=1820, rank_name='最强王者', rank_star=0,
+                                          **state)], failed=failed)['rows'][0]
+            self.assertIsNone(row['peak_score'])
+            self.assertIsNone(row['current_rank'])
+        row = self.build([self.player(peak_score=0, rank_name='最强王者', rank_star=0)])['rows'][0]
+        self.assertEqual((row['peak_score'], row['current_rank']), (0, '最强王者 0星'))
+
+    def test_missing_or_invalid_current_score_and_rank_remain_unknown(self):
+        for value in (None, -1, True, 'invalid', '1200.5', {}, []):
+            row = self.build([self.player(peak_score=value, rank_name='最强王者', rank_star=value)])['rows'][0]
+            self.assertIsNone(row['peak_score'])
+            self.assertIsNone(row['current_rank'])
+            self.assertIsNone(PLAYER_DATA._profile_peak_score({'head': {'mods': [{'modId': 702, 'content': value}]}}))
+        self.assertIsNone(PLAYER_DATA._profile_peak_score({'head': {'mods': []}}))
+        self.assertEqual(PLAYER_DATA._profile_peak_score({'head': {'mods': [{'modId': 702, 'content': '1820'}]}}), 1820)
+
     def test_last_offline_uses_current_profile_independently_of_last_match_and_online_state(self):
         row = self.build([self.player(last_offline_timestamp=1700000000,
                                      gaming_info={'in_game': True})],
@@ -91,7 +115,7 @@ class DailyReportTests(unittest.TestCase):
                         [self.player(nickname='◽一个足够长的游戏昵称用于验证列宽◽')]):
             report = self.build(players, {'alpha': {'last_game_epoch': 1000000000}})
             image = DRAW.render_daily_report(report, {'alpha': Image.new('RGB', (20, 20), 'red')})
-            self.assertEqual(image.width, 1200)
+            self.assertEqual(image.width, 1600)
             self.assertGreater(image.height, 500)
             self.assertEqual(image.getpixel((0, 0)), (255, 255, 255))
         with tempfile.TemporaryDirectory() as root, patch.object(ZFILE, 'temp_path', root):

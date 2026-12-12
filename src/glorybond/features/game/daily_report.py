@@ -58,11 +58,21 @@ def build_daily_report(players, player_names, activity, *, report_date, now, fai
                 and type(offline_time) is int and 0 < offline_time <= now):
             offline_time = None
         status = '战绩隐藏' if hidden else '查询失败' if key in failed else ''
+        profile_available = available and player.get('profile_available', True)
+        peak_score = _integer(player.get('peak_score')) if profile_available else None
+        if peak_score is not None and peak_score < 0:
+            peak_score = None
+        rank_name = player.get('rank_name')
+        rank_stars = _integer(player.get('rank_star')) if profile_available else None
+        current_rank = (f'{rank_name.strip()} {rank_stars}星' if profile_available
+                        and isinstance(rank_name, str) and rank_name.strip()
+                        and rank_stars is not None and rank_stars >= 0 else None)
         rows.append({
             'key': key, 'name': player.get('nickname') or previous.get('nickname') or '昵称未收录',
             'avatar_url': player.get('avatar_url'), 'games': games, 'stars': stars, 'peak': peak,
             'last': max(valid) if valid and not hidden else None, 'status': status,
             'last_offline': offline_time,
+            'peak_score': peak_score, 'current_rank': current_rank,
         })
     return {'date': report_date, 'asof': now,
             'asof_text': ztime.epoch_to_text(now, timezone_name='Asia/Shanghai'), 'rows': rows}

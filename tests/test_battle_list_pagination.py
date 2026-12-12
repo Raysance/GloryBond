@@ -135,7 +135,8 @@ class BattleListPaginationTests(unittest.TestCase):
     def run_daily_workflow(self, *, exporting=False, fail_second_page=False):
         profile = {"roleList": [{"roleId": 42, "roleName": "Alice"}],
                    "head": {"mods": [{"modId": 701, "name": "最强王者",
-                                       "param1": json.dumps({"rankingStar": 12})}]}}
+                                       "param1": json.dumps({"rankingStar": 12})},
+                                      {"modId": 702, "content": "1820"}]}}
         pages = [page(self.games[:30], 300), page(self.games[29:59], 200),
                  page(self.games[58:] + [self.older], 100)]
         cursors = []
@@ -176,6 +177,7 @@ class BattleListPaginationTests(unittest.TestCase):
                 result = ZFUNC.wzry_data("alice", savepath="report.json")
             self.assertEqual(cursors, [0, 300, 200])
             self.assertEqual(result["today_num"], 65)
+            self.assertEqual(result["peak_score"], 1820)
             self.assertEqual(len(result["details"]), 65)
             self.assertEqual([detail["GameSeq"] for detail in result["details"]], list(range(1000, 1065)))
             self.assertEqual(len(details.call_args.args[0]), 65)

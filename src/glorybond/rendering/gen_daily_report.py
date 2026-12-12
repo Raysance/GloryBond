@@ -19,7 +19,7 @@ def render_daily_report(data, avatars=None):
     start = 418
     table_end = start + len(rows) * row_h
     height = table_end + 124
-    image = Image.new('RGB', (1200 * scale, height * scale), BG)
+    image = Image.new('RGB', (1600 * scale, height * scale), BG)
     draw = ImageDraw.Draw(image)
     fonts = {}
 
@@ -80,8 +80,8 @@ def render_daily_report(data, avatars=None):
         return days, hours, minutes, seconds
 
     text(56, 54, '每日战报', 48, INK, 700)
-    text(1144, 67, data['date'].replace('-', ' / '), 29, MUTED, 450, 'rt')
-    line(56, 139, 1144, 139, '#DCE5E1')
+    text(1544, 67, data['date'].replace('-', ' / '), 29, MUTED, 450, 'rt')
+    line(56, 139, 1544, 139, '#DCE5E1')
 
     stats = [
         ('巅峰上分', signed(total('peak')), '分', value_color(sum(r['peak'] or 0 for r in rows))),
@@ -89,23 +89,24 @@ def render_daily_report(data, avatars=None):
         ('当日把数', '—' if total('games') is None else total('games'), '把', INK),
     ]
     for index, (label, value, unit, color) in enumerate(stats):
-        x = 56 + index * 374
+        x = 56 + index * 508
         text(x, 180, label, 25, MUTED)
         text(x, 222, value, 54, color, 650)
         text(x + 192, 255, unit, 24, MUTED, anchor='lm')
         if index < 2:
-            line(x + 328, 184, x + 328, 281, '#E8EDEB')
+            line(x + 460, 184, x + 460, 281, '#E8EDEB')
 
-    box((48, 351, 1152, 407), '#F0F5F2', 8)
-    for x, label, anchor in [(72, '游戏昵称', 'lt'), (490, '巅峰分', 'mt'), (638, '排位星', 'mt'),
-                             (780, '把数', 'mt'), (1018, '多久没打了', 'mt')]:
+    box((48, 351, 1552, 407), '#F0F5F2', 8)
+    for x, label, anchor in [(72, '游戏昵称', 'lt'), (490, '巅峰上分', 'mt'), (638, '排位上星', 'mt'),
+                             (780, '把数', 'mt'), (920, '当前巅峰分', 'mt'),
+                             (1102, '当前段位', 'mt'), (1418, '多久没打了', 'mt')]:
         text(x, 366, label, 24, '#61756B', 500, anchor)
 
     start = 418
     for i, row in enumerate(rows):
         y = start + i * row_h
         if i % 2:
-            box((48, y, 1152, y + row_h), '#F8FAF9')
+            box((48, y, 1552, y + row_h), '#F8FAF9')
         source = avatars.get(row.get('key'))
         if source is not None:
             avatar = ImageOps.fit(source.convert('RGB'), (48 * scale, 48 * scale), method=Image.Resampling.LANCZOS)
@@ -119,22 +120,26 @@ def render_daily_report(data, avatars=None):
         text(490, y + 33, signed(row['peak']), 29, value_color(row['peak']), 600, 'mm')
         text(638, y + 33, signed(row['stars']), 29, value_color(row['stars']), 600, 'mm')
         text(780, y + 33, '—' if row['games'] is None else row['games'], 29, INK if row['games'] else MUTED, 550, 'mm')
+        text(920, y + 33, row['peak_score'] if row.get('peak_score') is not None else '—',
+             29, INK if row.get('peak_score') is not None else MUTED, 550, 'mm')
+        text(1102, y + 33, row.get('current_rank') or '—', 25,
+             INK if row.get('current_rank') else MUTED, 500, 'mm', max_width=204)
         if row.get('status'):
-            text(995, y + 22, row['status'], 24, MUTED, anchor='mm')
+            text(1395, y + 22, row['status'], 24, MUTED, anchor='mm')
         elif row['last']:
             days, hours, minutes, seconds = elapsed_parts(row['last'])
             age_color = GOLD if days >= 7 else '#72847A'
-            for x, value, unit in zip((838, 916, 994, 1072), (days, hours, minutes, seconds), '天时分秒'):
+            for x, value, unit in zip((1238, 1316, 1394, 1472), (days, hours, minutes, seconds), '天时分秒'):
                 text(x + 35, y + 22, f'{value:02d}', 25 if value < 100 else 21 if value < 1000 else 16, age_color, 500, 'rm')
                 text(x + 50, y + 22, unit, 19, MUTED, 400, 'mm')
         else:
-            text(995, y + 22, '暂无记录', 24, MUTED, anchor='mm')
+            text(1395, y + 22, '暂无记录', 24, MUTED, anchor='mm')
         offline_text = ' '.join(f'{value:02d}{unit}' for value, unit in
                                zip(elapsed_parts(row['last_offline']), '天时分秒')) if row.get('last_offline') else '—'
-        text(985, y + 50, '上次离线 ' + offline_text,
+        text(1385, y + 50, '上次离线 ' + offline_text,
              17, MUTED, anchor='mm')
     y = start + len(rows) * row_h + 28
-    line(56, y, 1144, y, '#DCE5E1')
+    line(56, y, 1544, y, '#DCE5E1')
     text(56, y + 24, '未打间隔依据已收录对局，缺档不代表没玩；上次离线不代表当前离线；— 为未取得。', 20, MUTED)
     text(56, y + 59, '统计截至 ' + data['asof_text'] + '（北京时间）；汇总仅计已取得数据，把数按玩家累计。', 20, MUTED)
-    return image.resize((1200, height), Image.Resampling.LANCZOS)
+    return image.resize((1600, height), Image.Resampling.LANCZOS)
