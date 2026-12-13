@@ -8,6 +8,10 @@ from glorybond.integrations import camp
 from glorybond.storage import battle_analysis as store, files
 
 
+# A single busy response can be transient. Stop a failing batch before exhausting the queue.
+BUSY_LIMIT = 3
+
+
 def _is_five_vs_five(detail):
     battle = detail.get("battle") or {}
     if re.search(r"1v1|2v2|3v3|10v10", str(battle.get("mapName", "")), re.IGNORECASE):
@@ -63,6 +67,8 @@ def enqueue_daily_analyses(gameinfo, snapshot_date, *, on_error=None):
                 result["failed"] += 1
                 if on_error:
                     on_error(error)
+    if result["queued"] or result["existing"]:
+        store.activate_batch(snapshot_date)
     return result
 
 
@@ -74,16 +80,28 @@ def collect_next_analysis(*, on_error=None):
     with store.next_analysis() as work:
         if work is not None:
             job, finish = work
-            request = {key: job[key] for key in
-                       ("game_seq", "player_id", "game_server_id", "relay_server_id")}
             try:
-                payload = camp.get_battle_analysis(camp.session_path(data_root), **request)
+                # Match the direct export's original URL string, not its bigint deduplication key.
+                seq = job["request_game_seq"]
+                if not isinstance(seq, str) or not seq.isascii() or not seq.isdecimal() or int(seq) != job["game_seq"]:
+                    raise ValueError("回顾队列的对局号与原始请求不一致")
+                payload = camp.get_battle_analysis(
+                    camp.session_path(data_root), game_seq=seq, player_id=job["player_id"],
+                    game_server_id=job["game_server_id"], relay_server_id=job["relay_server_id"])
                 if not isinstance(payload, (dict, list)):
                     raise ValueError("营地回顾响应须为 JSON 对象或数组")
             except Exception as error:
-                finish(error=error)
-                failure = error
-                result = {"status": "failed", "game_seq": job["game_seq"]}
+                code = str(error.code) if isinstance(error, camp.CampError) else ""
+                if getattr(getattr(error, "response", None), "status_code", None) == 429:
+                    code = "429"
+                busy_count = job["busy_count"] + 1 if code == "1" else 0
+                paused = code in ("-30107", "429") or busy_count >= BUSY_LIMIT
+                finish(error=error, busy_count=busy_count, paused_code=code if paused else None)
+                if not busy_count or paused:
+                    failure = error
+                result = {"status": "failed", "game_seq": job["game_seq"],
+                          "error_type": type(error).__name__, "error_code": code[:64],
+                          "busy_count": busy_count, "batch_paused": paused}
             else:
                 finish(payload=payload)
                 result = {"status": "empty" if not payload else "saved", "game_seq": job["game_seq"]}

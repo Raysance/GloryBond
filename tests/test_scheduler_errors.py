@@ -64,24 +64,36 @@ class SteamScheduleTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(set(finished), {"archive", "steam"})
 
 
-class AnalysisScheduleTests(unittest.TestCase):
-    def test_battle_analysis_has_no_schedule_or_startup_entry(self):
+class AnalysisScheduleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_five_minute_single_worker_has_no_catchup_or_startup_call(self):
+        facade = import_project_module("glorybond.features.facade")
         source = ast.parse(Path("src/glorybond/apps/qq/scheduler.py").read_text())
-        functions = {n.name for n in source.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
-        self.assertNotIn("battle_analysis_archive", functions)
-        imports = {alias.name for node in ast.walk(source) if isinstance(node, (ast.Import, ast.ImportFrom))
-                   for alias in node.names}
-        self.assertTrue(imports.isdisjoint({"enqueue_battle_analyses", "collect_next_battle_analysis",
-                                           "enqueue_daily_analyses", "collect_next_analysis"}))
-        jobs = {ast.literal_eval(kw.value) for node in ast.walk(source) if isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute) and node.func.attr == "scheduled_job"
-                for kw in node.keywords if kw.arg == "id"}
-        self.assertNotIn("battle_analysis_archive", jobs)
-        self.assertIn("dump_today", jobs)
+        node = next(n for n in source.body if isinstance(n, ast.AsyncFunctionDef)
+                    and n.name == "battle_analysis_archive")
+        schedule = node.decorator_list[0]
+        self.assertEqual(ast.literal_eval(schedule.args[0]), "cron")
+        options = {kw.arg: ast.literal_eval(kw.value) for kw in schedule.keywords}
+        self.assertEqual(options["minute"], "*/5")
+        self.assertEqual(options["second"], 0)
+        self.assertEqual(options["max_instances"], 1)
+        self.assertTrue(options["coalesce"])
+        self.assertEqual(len(node.decorator_list), 1)
+        node.decorator_list = []
+        scope = {"asyncio": asyncio, "report_exception": Mock(), "log_message": Mock()}
+        exec(compile(ast.Module(body=[node], type_ignores=[]), "analysis_schedule", "exec"), scope)
+        with patch.object(facade, "collect_next_battle_analysis", return_value={"status": "idle"}) as collect:
+            await scope["battle_analysis_archive"]()
+            collect.assert_called_once()
+        scope["log_message"].assert_not_called()
+        error = RuntimeError("database unavailable")
+        with patch.object(facade, "collect_next_battle_analysis", side_effect=error) as collect:
+            await scope["battle_analysis_archive"]()
+            collect.assert_called_once()
+        scope["report_exception"].assert_called_once_with(error, operation="对局回顾队列采集", partial=True)
 
 
 class ArchiveErrorsTests(unittest.TestCase):
-    def run_archive(self, users, outcomes):
+    def run_archive(self, users, outcomes, *, analysis_error=None):
         facade = import_project_module("glorybond.features.facade")
         files = import_project_module("glorybond.storage.files")
         source = ast.parse(Path("src/glorybond/apps/qq/scheduler.py").read_text())
@@ -93,10 +105,12 @@ class ArchiveErrorsTests(unittest.TestCase):
              patch.object(files, "daily_history_path", return_value="archive.json"), \
              patch.object(files, "personal_history_path", return_value="personal.json"), \
              patch.object(files, "writerl") as write, \
-             patch.object(facade, "enqueue_battle_analyses", side_effect=AssertionError("archiving disabled")) as enqueue, \
-             patch.object(facade, "collect_next_battle_analysis", side_effect=AssertionError("archiving disabled")) as collect:
+             patch.object(facade, "enqueue_battle_analyses", side_effect=analysis_error, return_value={"queued": 1}) as enqueue, \
+             patch.object(facade, "collect_next_battle_analysis", side_effect=AssertionError("no inline request")) as collect:
             scope["_dump_today_impl"]()
-            enqueue.assert_not_called()
+            enqueue.assert_called_once()
+            self.assertIs(enqueue.call_args.args[0], write.call_args.args[1])
+            self.assertEqual(enqueue.call_args.args[1], fetch.call_args.kwargs["target_date"])
             collect.assert_not_called()
         return scope, fetch, write
 
@@ -120,3 +134,10 @@ class ArchiveErrorsTests(unittest.TestCase):
         fetch.assert_called_once()
         self.assertEqual(write.call_args.args[1], [{"key": "one"}])
         scope["report_exception"].assert_not_called()
+
+    def test_analysis_failure_after_saved_daily_export_does_not_retry_player_collection(self):
+        error = TimeoutError("analysis failed")
+        scope, fetch, write = self.run_archive({"one": 1}, [{"key": "one"}], analysis_error=error)
+        fetch.assert_called_once()
+        self.assertEqual(write.call_args.args[1], [{"key": "one"}])
+        scope["report_exception"].assert_called_once_with(error, operation="每日对局回顾入队", partial=True)

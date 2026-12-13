@@ -22,13 +22,14 @@ def detail():
 
 def job():
     return dict(game_seq=99, snapshot_date=date(2026, 12, 8), player_id="detail-player",
-                game_server_id="server", relay_server_id="relay")
+                game_server_id="server", relay_server_id="relay", request_game_seq="00099", busy_count=0)
 
 
 class DailyAnalysisTests(unittest.TestCase):
     def setUp(self):
         for obj, name, kwargs in (
             (COLLECTOR.store, "ensure_schema", {}),
+            (COLLECTOR.store, "activate_batch", {}),
             (COLLECTOR.store, "enqueue_analysis", {"return_value": True}),
             (COLLECTOR.files, "read_battle_detail", {"return_value": detail()}),
             (COLLECTOR.camp, "get_battle_analysis", {}),
@@ -46,6 +47,7 @@ class DailyAnalysisTests(unittest.TestCase):
         result = self.collect({"roleid": "role-one", "details": [battle()]},
                               {"roleid": "role-two", "details": [battle()]})
         self.assertEqual(result["queued"], 1)
+        self.activate_batch.assert_called_once_with(date(2026, 12, 8))
         self.enqueue_analysis.assert_called_once_with(snapshot_date=date(2026, 12, 8),
             player_id="detail-player", game_seq="99", game_server_id="server", relay_server_id="relay")
         self.enqueue_analysis.return_value = False
@@ -86,6 +88,7 @@ class DailyAnalysisTests(unittest.TestCase):
     def test_empty_batch_has_no_io_and_schema_failure_prevents_enqueue(self):
         self.collect({"details": []})
         self.ensure_schema.assert_not_called()
+        self.activate_batch.assert_not_called()
         self.ensure_schema.side_effect = RuntimeError("database unavailable")
         with self.assertRaisesRegex(RuntimeError, "database unavailable"):
             self.collect({"details": [battle()]})
@@ -93,13 +96,13 @@ class DailyAnalysisTests(unittest.TestCase):
 
 
 class AnalysisTickTests(unittest.TestCase):
-    def run_tick(self, payload=None, error=None, idle=False, commit_error=False):
+    def run_tick(self, payload=None, error=None, idle=False, commit_error=False, **overrides):
         finish = Mock()
         report = Mock()
 
         @contextmanager
         def claim():
-            yield None if idle else (job(), finish)
+            yield None if idle else (dict(job(), **overrides), finish)
             if commit_error:
                 raise RuntimeError("commit failed")
 
@@ -123,8 +126,8 @@ class AnalysisTickTests(unittest.TestCase):
         for payload in ({}, [], {"future": [None, 0, False]}):
             result, fetch, finish, report = self.run_tick(payload=payload)
             self.assertEqual(result["status"], "saved" if payload else "empty")
-            request = job(); request.pop("snapshot_date")
-            fetch.assert_called_once_with(COLLECTOR.camp.session_path(COLLECTOR.data_root), **request)
+            fetch.assert_called_once_with(COLLECTOR.camp.session_path(COLLECTOR.data_root),
+                game_seq="00099", player_id="detail-player", game_server_id="server", relay_server_id="relay")
             finish.assert_called_once_with(payload=payload)
             report.assert_not_called()
 
@@ -132,8 +135,39 @@ class AnalysisTickTests(unittest.TestCase):
         error = COLLECTOR.camp.CampError(-30107, "操作频繁")
         result, fetch, finish, report = self.run_tick(error=error)
         self.assertEqual(result["status"], "failed")
-        fetch.assert_called_once(); finish.assert_called_once_with(error=error)
+        fetch.assert_called_once()
+        finish.assert_called_once_with(error=error, busy_count=0, paused_code="-30107")
+        self.assertTrue(result["batch_paused"])
         report.assert_called_once_with(error)
+
+    def test_invalid_wire_values_cannot_reach_camp(self):
+        for value in (None, 99, "98", "-99", "9.9"):
+            result, fetch, finish, report = self.run_tick(request_game_seq=value)
+            self.assertEqual(result["status"], "failed")
+            fetch.assert_not_called()
+            report.assert_called_once()
+
+    def test_http_rate_limit_also_pauses_without_fetching_another_match(self):
+        error = RuntimeError("too many requests")
+        error.response = Mock(status_code=429)
+        result, fetch, finish, report = self.run_tick(error=error)
+        self.assertTrue(result["batch_paused"])
+        fetch.assert_called_once()
+        finish.assert_called_once_with(error=error, busy_count=0, paused_code="429")
+        report.assert_called_once_with(error)
+
+    def test_only_consecutive_busy_responses_pause_the_batch(self):
+        for n in range(3):
+            error = COLLECTOR.camp.CampError(1, "服务繁忙")
+            result, fetch, finish, report = self.run_tick(error=error, busy_count=n)
+            fetch.assert_called_once()
+            self.assertEqual(result["error_code"], "1")
+            self.assertEqual(result["batch_paused"], n == 2)
+            self.assertEqual(report.call_count, int(n == 2))
+            finish.assert_called_once_with(error=error, busy_count=n + 1, paused_code="1" if n == 2 else None)
+        result, _, _, _ = self.run_tick(error=TimeoutError(), busy_count=2)
+        self.assertEqual(result["busy_count"], 0)
+        self.assertFalse(result["batch_paused"])
 
     def test_database_commit_failure_is_not_reported_as_saved(self):
         self.run_tick(payload={"reportData": {}}, commit_error=True)

@@ -55,7 +55,7 @@ GloryBond 将 QQ Bot、Web 和共享 AI 能力统一维护在 `Raysance/GloryBon
 
 - 归档的 `game_time_epoch` 与 `game_time_label` 保留来源结束时间；语义层新增 `game_start_time_epoch`，由结束秒值减有效对局时长得到，时长缺失或无效时保持 NULL。自然日/周/月筛选与底蕴活动间隔统一使用开局时间，可信入口 `as_of` 仍按结束时间限制可读战绩；既有列表卡片保持结束时间显示并明确标注。
 
-- AI `game_data` 保留 `create_battle_list(query, scope, title)`，复用SQL校验、只读执行和身份/时间范围，沿用 `/query` 页面及每条玩家视角。`read_battle_analysis` 已按用户要求暂停：QQ/本地Web共享注册表、模型目录和worker RPC均撤下，旧披露记录不能恢复调用；模型SQL仍不开放原始复盘表。已保存JSONB与离线精简代码保留；凌晨入队及每五分钟采集已停用，历史队列不再自动消费，不补采历史。恢复AI能力需另行明确启用，本次验证不调用付费模型。
+- AI `game_data` 保留 `create_battle_list(query, scope, title)`，复用SQL校验、只读执行和身份/时间范围，沿用 `/query` 页面及每条玩家视角。`read_battle_analysis` 已按用户要求暂停：QQ/本地Web共享注册表、模型目录和worker RPC均撤下，旧披露记录不能恢复调用；模型SQL仍不开放原始复盘表。独立的凌晨归档写入 JSONB，不向 AI 开放。恢复AI能力需另行明确启用，本次验证不调用付费模型。
 - QQ与本地聊天的单轮生成上限共用 `provider.DEFAULT_CHAT_MAX_TOKENS=32768`，私有配置同步该值，仍允许显式覆盖；思考和正文共用输出预算，其他工具与轮次预算不变。聊天协议返回 `finish_reason=length` 时抛出明确的 `ModelOutputLimit`，不执行截断批次中的工具、不把残缺正文当成功回复、不因额度不足切换备用供应商；不按问题文本特化处理。QQ报错摘要只翻译已确认的异常事实，未知原因和缺失阶段省略，不猜测网络、代理、登录状态或服务故障点；原始异常链与日志继续保留。外部适配与账号入口的兜底文案同样只陈述失败结果和已知HTTP状态，不列举未验证的登录、代理、页面失效等原因。
 - 保留的离线复盘投影以阵营/英雄/序号组成可读玩家引用，所有事件沿用同一引用；计算后的开局时间显式返回带时区的 `game_started_at`，模型不再次减时长。程序统计记录片段数与大招有记录的片段数，不视为实际释放次数；null占比通过 `unavailable_shares` 区分源值缺失与源合计为0。字段语义放在工具定义和结果说明，不能把目标事件名单当完整攻防名单，或从少人数交锋推断位置、脱队、抓单及反野。
 - 游戏SQL的 `game_grade` 保留来源评分，不归一化或换算百分制；字段目录不声明固定量表上限。条件查询和空结果按实际存储值解释，样本最大值不能当作量表上限，不借空结果改写用户筛选条件。
@@ -69,7 +69,7 @@ GloryBond 将 QQ Bot、Web 和共享 AI 能力统一维护在 `Raysance/GloryBon
 - `react-agent-runtime`、`hok-player-client`、`hok-camp-client` 保持私有，通过 submodule 调用公开接口。渠道身份、业务工具和交付逻辑由主项目适配层负责。
 - 营地网络、端点、签名/加解密、请求字段、业务响应、角色列表和扫码代理策略由 `hok-camp-client` 负责。Bot/Web 通过 `src/glorybond/integrations/camp.py` 复用每进程客户端并在请求前通过SDK重新加载私有会话；宿主只负责路径配置、授权、产物保存、日志和业务展示；营地token/完整会话由SDK管理，不投影到业务配置。禁止恢复 `tools/endecoder.py` 副本或调用 SDK `_post/_qr/_state` 等私有成员。契约与测试见 [营地 SDK 接入](docs/camp-sdk.md)。
 - QQ AI 通过既有 `hok_business` 目录的 `player_status_process` 按登记玩家查询当前游戏状态及上次离线时间。`features/game/online_status.py` 经统一营地入口只请求一次个人资料，按配置的 `roleId` 匹配角色，从 `gameOnline` 与 `offlineTime` 分别投影状态和北京时间；缺失、零值或无效时间保持未知。离线时间不是登录时间，当前在线仍可保留上次离线记录，不据此断言多久没上线，也不以最近对局补造；不返回完整资料或内部账号 ID。沿用 `game.read` 授权、按需披露和同轮去重，不新增后台轮询或启用官方客户端；本地 Web 沿用未接入业务目录的边界。
-- Battle analysis 自动归档已按用户要求停用：`scheduler.py` 不再注册 `battle_analysis_archive`，`dump_today` 不再入队。已有待采队列、失败记录及 `hok.battle_analyses` JSONB 保留，重启不消费旧队列、不补采、不再产生该任务的群内报错。`features/game/battle_analysis.py`、`storage/battle_analysis.py`、SQL定义与SDK公开回顾接口仅保留为维护实现，恢复自动采集须另行明确要求；不自动接入Bot/Web或AI。普通战绩、战局详情、Steam批次及其原调度继续运行；相关回顾表仍不授予模型SQL权限。
+- 对局回顾由 `scheduler.py` 在 `dump_today` 保存成功后通过 `enqueue_battle_analyses` 对本批营地 5v5 去重入队，完成后激活该业务日。仅 `battle_analysis_archive` 每五分钟整点在线程中处理至多一局，无启动请求或错过补跑。队列的 bigint 只用于去重，SDK 用 `request_game_seq` 保留原始字符串。PostgreSQL 保存活动批次、时隙与暂停状态，旧队列和失败不重放。明确限频（-30107 或 HTTP 429）立即暂停该批，连续三次业务码 1 同样暂停，更新的导出批次才解除。仅自动归档，AI、Web 及模型 SQL 不增加回顾入口。
 - 营地 HTTP 请求在同一 `CampClient` 实例内串行，起始间隔至少1秒；Bot/Web各进程复用自己的业务实例，登录流程可创建独立实例，不提供跨进程全局节流。QQ扫码轮询至少3秒、二维码生成至少30秒，观战自动心跳仍按原调度与服务端间隔执行。
 - 营地 SDK 的 `add_camp_friend` 可显式发送营地好友申请，目标使用营地用户 ID，申请留言与备注分开，保留申请和已成为好友的原始返回差异；共用会话及限速，结果未知不重试。目标版本过低不自动转为私信；每日申请限额尚无已确认数值，实例间隔不能当作服务端配额。该能力不自动接入 Bot/Web 或 AI 工具，不改变游戏好友，也不自动同意或发送聊天消息。
 - 营地 SDK 的 `get_camp_friends(page=0)` 只读当前登录账号的一页好友列表，营地用户、游戏角色及公众号字段分别保留；按 SDK 文档显式翻页，不能把单页当作完整名单。协议与分页属于 SDK，宿主不调用私有网络方法；已完成 APK 静态、离线测试及授权的两页实测，不自动接入 Bot/Web 或 AI 工具；好友关系保留 `isCampFriend` 标记，空末页可能省略列表字段。

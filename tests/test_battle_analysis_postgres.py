@@ -11,6 +11,7 @@ from uuid import uuid4
 from tools.debugger import import_project_module
 
 STORE = import_project_module("glorybond.storage.battle_analysis")
+COLLECTOR = import_project_module("glorybond.features.game.battle_analysis")
 SCHEMA_SQL = Path("src/glorybond/storage/sql/battle_analysis.sql").read_text()
 
 
@@ -63,9 +64,13 @@ class AnalysisPostgresTests(unittest.TestCase):
         self.admin.execute(f'DROP SCHEMA "{self.schema}" CASCADE')
         self.admin.commit()
 
-    def enqueue(self, seq):
-        return STORE.enqueue_analysis(game_seq=seq, snapshot_date=date(2026, 12, 8),
+    def enqueue(self, seq, day=8, *, activate=True):
+        snapshot = date(2026, 12, day)
+        result = STORE.enqueue_analysis(game_seq=seq, snapshot_date=snapshot,
             player_id="synthetic", game_server_id="server", relay_server_id="relay")
+        if activate:
+            STORE.activate_batch(snapshot)
+        return result
 
     def sql(self, query, params=None):
         result = self.admin.execute(query.replace("hok.", self.schema + "."), params)
@@ -75,6 +80,48 @@ class AnalysisPostgresTests(unittest.TestCase):
 
     def release_slot(self):
         self.sql("UPDATE hok.battle_analysis_pacing SET next_attempt_at=clock_timestamp()-interval '1 second'")
+
+    def test_only_published_new_jobs_run_and_wire_string_survives_postgres(self):
+        self.sql("""INSERT INTO hok.battle_analysis_queue
+            (game_seq, snapshot_date, player_id, game_server_id, relay_server_id)
+            VALUES (1, '2026-12-08', 'old', 'server', 'relay')""")
+        self.enqueue("00099", activate=False)
+        with patch.object(STORE, "ensure_schema"), patch.object(COLLECTOR.camp, "get_battle_analysis",
+                                                              return_value={"ok": True}) as fetch:
+            self.assertEqual(COLLECTOR.collect_next_analysis()["status"], "idle")
+            fetch.assert_not_called()
+            STORE.activate_batch(date(2026, 12, 8))
+            self.assertEqual(COLLECTOR.collect_next_analysis()["status"], "saved")
+            fetch.assert_called_once_with(COLLECTOR.camp.session_path(COLLECTOR.data_root),
+                game_seq="00099", player_id="synthetic", game_server_id="server", relay_server_id="relay")
+            self.release_slot()
+            self.assertEqual(COLLECTOR.collect_next_analysis()["status"], "idle")
+        self.assertEqual(self.sql("SELECT game_seq,attempted_at FROM hok.battle_analysis_queue"),
+                         [{"game_seq": 1, "attempted_at": None}])
+
+    def test_pause_survives_new_connections_and_duplicate_export_until_next_batch(self):
+        for seq in range(1, 8):
+            self.enqueue(seq)
+        busy = COLLECTOR.camp.CampError(1, "busy")
+        with patch.object(STORE, "ensure_schema"), patch.object(COLLECTOR.camp, "get_battle_analysis",
+                side_effect=[busy, {}, busy, busy, busy, COLLECTOR.camp.CampError(-30107, "limited")]) as fetch:
+            for expected in [1, 0, 1, 2, 3]:
+                self.release_slot()
+                outcome = COLLECTOR.collect_next_analysis()
+                self.assertEqual(outcome.get("busy_count", 0), expected)
+            self.release_slot()
+            STORE.activate_batch(date(2026, 12, 8))
+            self.assertEqual(COLLECTOR.collect_next_analysis()["status"], "idle")
+            self.enqueue(8, day=9)
+            self.enqueue(9, day=9)
+            outcome = COLLECTOR.collect_next_analysis()
+            self.assertEqual(outcome["game_seq"], 8)
+            self.assertTrue(outcome["batch_paused"])
+            self.release_slot()
+            self.assertEqual(COLLECTOR.collect_next_analysis()["status"], "idle")
+            self.assertEqual(fetch.call_count, 6)
+        self.assertEqual(self.sql("SELECT paused_code FROM hok.battle_analysis_pacing"),
+                         [{"paused_code": "-30107"}])
 
     def test_pacing_concurrency_failure_and_existing_reports(self):
         self.assertTrue(self.enqueue(1)); self.assertFalse(self.enqueue(1))

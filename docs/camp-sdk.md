@@ -62,13 +62,13 @@ SDK 新增 `get_battle_winning_trend`、`get_battle_replay` 和 `get_battle_anal
 
 前两项参数与 `get_battle_detail` 相同；完整回顾使用详情 `head.playerId`，不能改用角色 ID 或营地用户 ID。字段与时间单位以私有 SDK 的 [README](https://github.com/Raysance/hok-camp-client#对局走势与完整回顾) 和维护文档为准。SDK 负责协议，宿主接入时仍须经过共享客户端和原有授权，再处理保存及展示。
 
-完整回顾曾通过授权真实对局读取确认可用，不代表所有模式、历史对局或账号均可获取。当前 Battle analysis 自动归档已停用：`dump_today` 不再调用入队门面，QQ调度器不再注册 `battle_analysis_archive`，旧队列不再自动消费或在重启后继续。普通战绩、战局详情和 Steam 批次继续运行；恢复回顾自动采集须另行明确要求。
+每日 `dump_today` 在战绩保存完成后提交当批符合条件的营地 5v5 对局，排除客户端来源、缺详情和重复对局。队列入库不请求回顾。只激活已完成入队的最新业务日。采集与普通战绩、Steam 和 AI 查询相互独立。
 
-以下为保留的维护实现和存储约定，不代表线上仍在采集。`features/game/battle_analysis.py` 与业务门面保留，未接入 Bot/Web 或 AI 自动入口。待采队列 `hok.battle_analysis_queue` 按 game_seq 唯一，保留业务日、详情 head.playerId 和该局 Params 中的服务器标识；已有待采、失败记录和报告均不删除。
+队列以 `game_seq` 整数去重，另存战绩链接中原始的 `Params.gameseq` 字符串为 `request_game_seq`。消费前校验两值一致，传给 SDK 时保留原字符串及前导零。使用已存详情的 `head.playerId` 和同局的两个服务器标识。旧队列不推测原始字符串，不补采或重试旧失败。
 
-保留的 `collect_next_analysis` 每次最多处理1局。数据库专用连接持有会话 advisory lock，发请求前提交 `hok.battle_analysis_pacing` 中的下一五分钟时隙，防止多实例及异常回滚造成连续请求；关闭连接释放锁。这些机制仅约束显式维护调用，不会自行启动或恢复采集。
+QQ 定时任务 `battle_analysis_archive` 在每个五分钟整点调用 `collect_next_analysis`，每次至多一局，不在启动时发请求。数据库专用连接持有会话 advisory lock，发请求前提交 `hok.battle_analysis_pacing` 中的下一时隙。错过多轮不连续补跑。返回 -30107 或 HTTP 429 时立即暂停该批，连续三次业务码 1 也暂停。连续次数及暂停状态跨重启保留，其他结果清零连续次数。仅更新业务日的批次可解除暂停。三次是本地保护设置，营地未明确每日配额。
 
-报告原样保存到 `hok.battle_analyses.payload`，成功写入与删除队列任务同事务；已有报告不覆盖。空对象/数组标记 `empty`；`ok` 只表示非空，不保证位置或事件齐全。正常请求失败将队列任务标记 `failed`，仅存错误类型和代码，沿统一出口报告，不自动重试或阻塞其它待采局。数据库写入失败不宣称成功，保留待采任务与已提交时隙。这些表不向模型SQL开放；普通战绩、战局详情、Steam批次及Web查询均保持原流程。SQL定义独立幂等，位于 `storage/sql/battle_analysis.sql`。
+报告原样保存到 `hok.battle_analyses.payload`，成功写入与删除队列任务同事务；已有报告不覆盖。空对象/数组标记 `empty`；`ok` 只表示非空，不保证位置或事件齐全。正常请求失败将队列任务标记 `failed`，仅存错误类型和代码，不自动重试。每次失败记录业务码及暂停状态，业务码 1 在触发暂停时才通过统一出口报告。数据库写入失败不宣称成功，保留待采任务与已提交时隙。这些表不向模型SQL开放；普通战绩、战局详情、Steam批次及Web查询均保持原流程。SQL定义独立幂等，位于 `storage/sql/battle_analysis.sql`。
 
 归档包含业务日 `snapshot_date`、实际获取时间 `captured_at`、请求所用玩家/区服标识及完整 `payload`。这些标识和响应仅进入私有数据库，模型SQL账号未获新表权限。时间、坐标、阵营和未知字段均保留源值；不删空项、不去重事件、不压缩采样。数据库备份应包含新表。
 
@@ -106,6 +106,6 @@ SDK 公开 `add_camp_friend(friend_user_id, *, content='', remark='')`，向明�
 
 ### 已保存对局回顾的精简实现（AI入口暂停）
 
-`read_battle_analysis(game_seq)` 的AI入口已暂停，注册、目录和worker RPC均已撤下。保留的离线实现仅从已归档JSONB生成精简报告，保留逐波团战参与者、击杀、时间、伤害/承伤/排除自身治疗/加权控制占比、大招记录、塔及龙/buff事件、经济差。位置和庞杂的原始载荷不返回模型。未采集、已采集但空返回分别说明；不调用SDK、不加入队列、不重采或补全历史漏采。凌晨入队与每五分钟采集也已停用，旧队列不再自动处理。
+`read_battle_analysis(game_seq)` 的AI入口已暂停，注册、目录和worker RPC均已撤下。保留的离线实现仅从已归档JSONB生成精简报告，保留逐波团战参与者、击杀、时间、伤害/承伤/排除自身治疗/加权控制占比、大招记录、塔及龙/buff事件、经济差。位置和庞杂的原始载荷不返回模型。未采集、已采集但空返回分别说明；不调用SDK、不加入队列、不重采或补全历史漏采。后台定时归档独立运行。
 
 事件玩家引用包含阵营、英雄与序号，限定在当前局解释；`game_started_at` 是归档结束秒值减有效时长得到的开局时间，时长未知时为null。`record_counts` 和玩家的记录片段数由程序计算；大招有记录片段数不等于释放次数。`unavailable_shares` 为每波每阵营不能计算的占比提供原因：`zero_recorded_total` 为源统计合计0，`missing_measurements` 为源值缺失或无效，其余可计算指标不列入。源合计0并不证明实际没有治疗/控制，不能改称字段缺失；目标事件参与者名单不代表完整攻防过程。

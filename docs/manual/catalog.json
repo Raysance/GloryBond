@@ -1223,9 +1223,9 @@
     },
     {
       "id": "games_battle_analysis_archive",
-      "title": "凌晨对局回顾归档（已停用）",
+      "title": "凌晨对局回顾归档",
       "parent": "games",
-      "summary": "自动入队与每五分钟采集已停用，旧队列不再消费；已有回顾JSONB、队列和失败记录保留。普通战绩和Steam导出继续运行，无历史补采、网页回放或AI查询入口。",
+      "summary": "每日战绩导出完成后将合格对局去重入队，每五分钟最多读取一份回顾。明确限频或连续三次服务繁忙暂停本批。无历史补采、网页回放或 AI 查询入口。",
       "keywords": [
         "整局回顾",
         "复盘",
@@ -1242,6 +1242,14 @@
         {
           "path": "src/glorybond/features/game/battle_analysis.py",
           "symbol": "enqueue_daily_analyses"
+        },
+        {
+          "path": "src/glorybond/apps/qq/scheduler.py",
+          "symbol": "battle_analysis_archive"
+        },
+        {
+          "path": "src/glorybond/features/game/battle_analysis.py",
+          "symbol": "collect_next_analysis"
         },
         {
           "path": "src/glorybond/storage/battle_analysis.py",

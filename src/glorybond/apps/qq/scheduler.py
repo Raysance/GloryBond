@@ -145,9 +145,11 @@ async def dump_today():
         if isinstance(result, BaseException):
             raise result
     return results[0]
+
+
 def _dump_today_impl():
     from glorybond.time import time_sul
-    from glorybond.features.facade import wzry_data
+    from glorybond.features.facade import enqueue_battle_analyses, wzry_data
     from glorybond.storage.files import daily_history_path, personal_history_path, writerl
 
     dump_date=time_sul().strftime("%Y-%m-%d")
@@ -176,7 +178,27 @@ def _dump_today_impl():
     filename = daily_history_path(dump_date)
     writerl(filename,gameinfo)
     log_message("DUMPEND "+dump_date+".json")
-    return
+    try:
+        result = enqueue_battle_analyses(gameinfo, dump_date,
+            on_error=lambda error: report_exception(error, operation="每日对局回顾入队", partial=True))
+        log_message("BATTLE_ANALYSIS_ENQUEUE: " + str(result))
+    except Exception as error:
+        report_exception(error, operation="每日对局回顾入队", partial=True)
+
+
+@scheduler.scheduled_job("cron", minute="*/5", second=0, id="battle_analysis_archive",
+                         max_instances=1, coalesce=True, misfire_grace_time=30)
+async def battle_analysis_archive():
+    from glorybond.features.facade import collect_next_battle_analysis
+
+    try:
+        result = await asyncio.to_thread(collect_next_battle_analysis,
+            on_error=lambda error: report_exception(error, operation="对局回顾队列采集", partial=True))
+        if result["status"] != "idle":
+            log_message("BATTLE_ANALYSIS_ARCHIVE: " + str(result))
+    except Exception as error:
+        report_exception(error, operation="对局回顾队列采集", partial=True)
+
 
 @scheduler.scheduled_job(
     "cron",

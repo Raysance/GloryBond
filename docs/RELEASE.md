@@ -1,5 +1,14 @@
 # Unified public repository
 
+## Resume paced battle-analysis archiving — 2026-12-13
+
+Daily exports activate a fresh batch of eligible matches after saving ordinary
+records. The QQ worker processes at most one match per five-minute slot. The
+queue now stores the original game sequence string separately from its numeric
+key. Legacy jobs remain ineligible. Explicit rate limits or three consecutive
+busy responses pause the batch across restarts until a newer export activates.
+The AI tool stays disabled and database grants are unchanged.
+
 ## Disable automatic battle-analysis archiving — 2026-12-10
 
 Removed daily report enqueueing and the five-minute QQ collector job. Pending
