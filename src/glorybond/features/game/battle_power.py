@@ -2,6 +2,7 @@
 
 import logging
 import math
+import re
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -9,15 +10,82 @@ from glorybond import runtime as dmc
 from glorybond.storage import database as zdb, files as zfile
 from glorybond import time as ztime
 from glorybond.config.settings import *
+
+
 def _runtime():
     from glorybond.features import facade as zfunc
 
     return zfunc
 
 
-def coplayer_process(gameSvrId, relaySvrId, gameseq, pvptype,roleid,spoiler_info,from_web=False,return_power_data=False,official_priority="normal",save_power_history=False,with_ai_analysis=False):
-    from glorybond.rendering.gen_coplayer_analyses import CoPlayerProcess
+def _hero_honor(hero):
+    title = hero.get("honorTitle") or {}
+    if not isinstance(title, dict) or not isinstance(title.get("desc"), dict):
+        return ""
+    region = str(title["desc"].get("full") or "").split("第")[0].strip()
+    rank = str(title.get("rank") or "").strip()
+    return f"{region}\n No.{rank} \n" if region and rank.isdecimal() and int(rank) > 0 else ""
 
+
+def _hero_powers(heroes, current_name, current_power):
+    """The highest power is independent of honors and of the formula's first three samples."""
+    current_honor = best_name = best_honor = ""
+    best_power = -1
+    samples = []
+    for hero in heroes:
+        if not isinstance(hero, dict) or not isinstance(hero.get("basicInfo"), dict):
+            continue
+        info = hero["basicInfo"]
+        name = str(info.get("title") or "").strip()
+        if name == current_name:
+            current_honor = _hero_honor(hero)
+        raw_power = info.get("heroFightPower")
+        if isinstance(raw_power, bool):
+            continue
+        try:
+            power = float(raw_power)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not power.is_integer() or power < 0:
+            continue
+        power = int(power)
+        if power >= current_power and len(samples) < 3:
+            samples.append(power)
+        if name and power > best_power:
+            best_name, best_power, best_honor = name, power, _hero_honor(hero)
+    return {
+        "heroTag": current_honor,
+        "maxHeroName": best_name,
+        "maxHeroPower": best_power,
+        "maxHeroTag": best_honor,
+        "betterHeroPower": sum(samples) / len(samples) if samples else current_power,
+    }
+
+
+def _report_players(players):
+    """Recover legacy titled heroes and resolve artwork without modifying saved assessments."""
+    portraits = {p["heroName"]: p["heroAvatarUrl"] for p in players
+                 if p.get("heroName") and p.get("heroAvatarUrl")}
+    template = player_client_config.get("hero_avatar_url_template")
+    if template:
+        for hero_id, name in HeroList.items():
+            portraits.setdefault(name, template.format(hero_id=hero_id))
+    for player in players:
+        if not player.get("isAuth"):
+            yield player
+            continue
+        name = player.get("maxHeroName")
+        if not name:
+            # Older snapshots retained only the strongest hero with a regional title.
+            match = re.fullmatch(r"Top\s+(\d+)\s+(.+?)第(\d+)(.+)", str(player.get("maxHeroTag") or "").strip())
+            if match:
+                power, region, rank, name = match.groups()
+                player = dict(player, maxHeroName=name, maxHeroPower=int(power),
+                              maxHeroTag=f"{region}第{rank}名", titledOnly=True)
+        yield dict(player, maxHeroAvatarUrl=portraits.get(name)) if name else player
+
+
+def coplayer_process(gameSvrId, relaySvrId, gameseq, pvptype,roleid,spoiler_info,from_web=False,return_power_data=False,official_priority="normal",save_power_history=False,with_ai_analysis=False):
     runtime = _runtime()
     wzry_get_official = runtime.wzry_get_official
     fetch_battle = runtime.fetch_battle
@@ -92,11 +160,7 @@ def coplayer_process(gameSvrId, relaySvrId, gameseq, pvptype,roleid,spoiler_info
             rankStar=0
             RecentWinRate=0.55
             RecentAvgScore=8
-            BetterHeroPowerList=[]
-            BetterHeroPower=1
-            heroTag=""
-            MaxHeroPower=-1
-            MaxHeroTag=""
+            hero_list = []
 
             is_auth=player["basicInfo"]["isGameAuth"] # 营地授权与否
             roleid=player["basicInfo"]["roleId"]
@@ -143,23 +207,7 @@ def coplayer_process(gameSvrId, relaySvrId, gameseq, pvptype,roleid,spoiler_info
                 if (MVPInfo): MVPCnt=int(MVPInfo["content"])
                 if (TotalNumInfo and MVPInfo): MVPRate=MVPCnt/TotalCnt
                 else: MVPRate=0.25
-                if (heropower_res):
-                    for hero in heropower_res['heroList']:
-                        try:
-                            if (hero['basicInfo']['title']==heroName):
-                                region_name=hero['honorTitle']['desc']['full'].split("第")[0]
-                                metal_name=hero['honorTitle']['desc']['abbr'].split("第")[0]
-                                heroTag=f"{region_name}\n No.{hero['honorTitle']['rank']} \n"
-                        except Exception as e:
-                            pass
-                        if (hero['basicInfo']['heroFightPower']>=heroPower):
-                            BetterHeroPowerList.append(hero['basicInfo']['heroFightPower'])
-                        if (hero['basicInfo']['heroFightPower']>MaxHeroPower):
-                            if ('honorTitle' in hero and hero['honorTitle']):
-                                MaxHeroPower=hero['basicInfo']['heroFightPower']
-                                region_name=hero['honorTitle']['desc']['full'].split("第")[0]
-                                metal_name=hero['honorTitle']['desc']['abbr'].split("第")[0]
-                                MaxHeroTag=f"Top {MaxHeroPower}\n{region_name}第{hero['honorTitle']['rank']}{hero['basicInfo']['title']}"
+                hero_list = (heropower_res or {}).get("heroList") or []
                 if (recentbtl_res and recentbtl_res["list"]):
                     official_btls=[]
                     for btl in recentbtl_res["list"]:
@@ -169,10 +217,8 @@ def coplayer_process(gameSvrId, relaySvrId, gameseq, pvptype,roleid,spoiler_info
                         if (len(official_btls)>=10):
                             RecentWinRate=sum(1 for btl in official_btls if (btl["result"]))/len(official_btls)
                         RecentAvgScore=sum(btl["grade"] for btl in official_btls)/len(official_btls)
-            BetterHeroPower=heroPower
-            if (BetterHeroPowerList):
-                BetterHeroPowerList=BetterHeroPowerList[:3]
-                BetterHeroPower=sum(BetterHeroPowerList)/len(BetterHeroPowerList)
+            hero_stats = _hero_powers(hero_list, heroName, heroPower)
+            BetterHeroPower = hero_stats["betterHeroPower"]
             HeroShowCnt=loseNum+winNum                      # 该玩家此英雄的出场局数
             equiv_star=(starNum-25)+(peakScore-1200)/15.0   # 巅峰分与星数折算成一个综合星级
             if (equiv_star<=0): equiv_star=1                # 星级下界
@@ -196,10 +242,6 @@ def coplayer_process(gameSvrId, relaySvrId, gameseq, pvptype,roleid,spoiler_info
 
             # 高战力英雄的取法： 比该局所选英雄战力高的英雄中 取前3名
 
-            # 生成图表中
-            # 卡片右上角红色角标：营地未授权
-            # 玩家卡片背景色：红色，低于所有玩家历史平均水平；绿色，高于所有玩家历史平均水平；颜色越深，差值越大
-            # 底蕴值：以该局最高玩家为100%计算
             if (is_auth): ret_level+=single_level
             player_power_data.append({
                 "side": "my" if is_my_side else "op",
@@ -212,8 +254,7 @@ def coplayer_process(gameSvrId, relaySvrId, gameseq, pvptype,roleid,spoiler_info
                 "playerAvatarUrl": player_avatar_url,
                 "heroAvatarUrl": heroAvatar,
                 "heroPower": heroPower,
-                "heroTag": heroTag,
-                "maxHeroTag": MaxHeroTag,
+                **hero_stats,
                 "winNum": winNum,
                 "loseNum": loseNum,
                 "heroShowCnt": HeroShowCnt,
@@ -230,40 +271,15 @@ def coplayer_process(gameSvrId, relaySvrId, gameseq, pvptype,roleid,spoiler_info
                 "mvpRate": MVPRate,
                 "recentWinRate": RecentWinRate,
                 "recentAvgScore": RecentAvgScore,
-                "betterHeroPower": BetterHeroPower,
-                "maxHeroPower": MaxHeroPower,
                 "singleLevel": single_level if is_auth else 0,
                 "requestErrors": cached_data.get('errors', []) if is_auth else [],
             })
-            gen_inst.add_player(
-                nickname=nickname,
-                is_auth=is_auth,
-                is_my_side=is_my_side,
-                winNum=winNum,
-                loseNum=loseNum,
-                avgScore=avgScore,
-                winRate=winRate,
-                avatarUrl=player_avatar_url,
-                starNum=starNum,
-                peakScore=peakScore,
-                PowerNum=PowerNum,
-                TotalCnt=TotalCnt,
-                MVPCnt=TotalCnt*MVPRate,
-                rankName=rankName,
-                rankStar=rankStar,
-                single_level=single_level,
-                HeroAvatar=heroAvatar,
-                HeroPower=heroPower,
-                HeroTag=heroTag,
-                MaxHeroTag=MaxHeroTag,
-            )
         ret_level=ret_level*(5/auth_cnt) if (auth_cnt) else 0
         return ret_level,auth_cnt,req_error,player_power_data
 
-    gen_inst=CoPlayerProcess()
-    is_spoiler=1 if spoiler_info else 0
-    if (is_spoiler):
-        res=spoiler_info
+    is_spoiler = bool(spoiler_info)
+    if is_spoiler:
+        res = spoiler_info
     else:
         res = fetch_battle(gameseq,roleid)
         if not res:
@@ -293,9 +309,7 @@ def coplayer_process(gameSvrId, relaySvrId, gameseq, pvptype,roleid,spoiler_info
             try:
                 result = future.result()
                 player = result['player']
-                roleid = player["basicInfo"]["roleId"]
-                userid = player["basicInfo"]["userId"]
-                player_key = (roleid, userid)
+                player_key = (player["basicInfo"]["roleId"], player["basicInfo"]["userId"])
                 player_data_cache[player_key] = {
                     'profile_res': result['profile_res'],
                     'recentbtl_res': result['recentbtl_res'],
@@ -348,16 +362,6 @@ def coplayer_process(gameSvrId, relaySvrId, gameseq, pvptype,roleid,spoiler_info
             else "英雄对位胜率：暂无有效样本\n"
         )
     )
-    save_path=zfile.battle_power_image_path()
-
-    pic_title="对局预言" if is_spoiler else "对局底蕴"
-    matchup_subtitle = (
-        f"英雄对位胜率 {matchup['winRate'] * 100:.1f}% · 近30天 {matchup['sampleMatches']} 局"
-        if matchup.get("winRate") is not None
-        else "英雄对位胜率 · 暂无有效样本"
-    )
-    out_path, ok = gen_inst.gen(save_path,title=pic_title,subtitle=matchup_subtitle)
-
     stats = {
         "my_side_level": my_side_total_level,
         "op_side_level": op_side_total_level,
@@ -366,32 +370,35 @@ def coplayer_process(gameSvrId, relaySvrId, gameseq, pvptype,roleid,spoiler_info
         "matchup": matchup,
     }
 
-    if (return_power_data):
-        power_data = {
-            "GameSeq": str(gameseq),
-            "gameSvrId": gameSvrId,
-            "relaySvrId": relaySvrId,
-            "pvptype": pvptype,
-            "roleid": roleid,
-            "mapName": res.get("head", {}).get("mapName") or res.get("battle", {}).get("mapName", ""),
-            "gameTime": res.get("head", {}).get("dtEventTime") or res.get("battle", {}).get("dtEventTime", ""),
-            "gameResult": gameres,
-            "mySide": {
-                "level": my_side_total_level,
-                "tier": my_side_total_tier,
-                "authCnt": my_side_auth_cnt,
-                "requestErrors": my_side_req_error,
-            },
-            "opSide": {
-                "level": op_side_total_level,
-                "tier": op_side_total_tier,
-                "authCnt": op_side_auth_cnt,
-                "requestErrors": op_side_req_error,
-            },
-            "players": my_side_power_data + op_side_power_data,
-            "matchup": matchup,
-            "aiAnalysis": ai_analysis,
-        }
+    power_data = {
+        "GameSeq": str(gameseq),
+        "gameSvrId": gameSvrId,
+        "relaySvrId": relaySvrId,
+        "pvptype": pvptype,
+        "roleid": roleid,
+        "mapName": res.get("head", {}).get("mapName") or res.get("battle", {}).get("mapName", ""),
+        "gameTime": res.get("head", {}).get("dtEventTime") or res.get("battle", {}).get("dtEventTime", ""),
+        "gameResult": gameres,
+        "mySide": {
+            "level": my_side_total_level,
+            "tier": my_side_total_tier,
+            "authCnt": my_side_auth_cnt,
+            "requestErrors": my_side_req_error,
+        },
+        "opSide": {
+            "level": op_side_total_level,
+            "tier": op_side_total_tier,
+            "authCnt": op_side_auth_cnt,
+            "requestErrors": op_side_req_error,
+        },
+        "players": my_side_power_data + op_side_power_data,
+        "matchup": matchup,
+        "aiAnalysis": ai_analysis,
+    }
+
+    save_path = BattlePowerHistory.image(power_data, prediction=is_spoiler)
+
+    if return_power_data:
         if (save_power_history and not is_spoiler):
             power_data["evaluatedAt"] = ztime.current_datetime_text()
             BattlePowerHistory.save(power_data)
@@ -452,53 +459,14 @@ class BattlePowerHistory:
         }
 
     @staticmethod
-    def add_player_to_image(gen_inst, player):
-        hero_show_cnt = int(player.get("heroShowCnt") or 0)
-        win_rate = float(player.get("heroWinRate") or 0)
-        win_num = player.get("winNum")
-        lose_num = player.get("loseNum")
-        if win_num is None or lose_num is None:
-            win_num = int(round(hero_show_cnt * win_rate))
-            lose_num = max(hero_show_cnt - win_num, 0)
-        gen_inst.add_player(
-            nickname=player.get("nickname", "未知玩家"),
-            is_auth=bool(player.get("isAuth")),
-            is_my_side=player.get("side") == "my",
-            winNum=int(win_num or 0),
-            loseNum=int(lose_num or 0),
-            avgScore=float(player.get("heroAvgScore") or 0),
-            winRate=win_rate,
-            avatarUrl=player.get("playerAvatarUrl", ""),
-            starNum=player.get("starNum"),
-            peakScore=player.get("peakScore"),
-            PowerNum=player.get("powerNum"),
-            TotalCnt=player.get("totalCnt"),
-            MVPCnt=player.get("mvpCnt"),
-            rankName=player.get("rankName"),
-            rankStar=player.get("rankStar"),
-            single_level=player.get("singleLevel"),
-            HeroAvatar=player.get("heroAvatarUrl", ""),
-            HeroPower=player.get("heroPower"),
-            HeroTag=player.get("heroTag", ""),
-            MaxHeroTag=player.get("maxHeroTag", ""),
-        )
+    def image(power_data, *, prediction=False):
+        from glorybond.rendering.gen_battle_power import render
 
-    @staticmethod
-    def image(power_data):
-        from glorybond.rendering.gen_coplayer_analyses import CoPlayerProcess
-
-        gen_inst = CoPlayerProcess()
-        for player in power_data.get("players", []):
-            BattlePowerHistory.add_player_to_image(gen_inst, player)
-        save_path=zfile.battle_power_image_path()
-        matchup = power_data.get("matchup") or {}
-        subtitle = (
-            f"英雄对位胜率 {matchup['winRate'] * 100:.1f}% · 近30天 {matchup.get('sampleMatches', 0)} 局"
-            if matchup.get("winRate") is not None
-            else "英雄对位胜率 · 暂无有效样本"
-        )
-        gen_inst.gen(save_path,title="对局底蕴",subtitle=subtitle)
-        return save_path
+        players = list(_report_players(power_data.get("players", [])))
+        sources = [p.get("heroAvatarUrl") for p in players]
+        sources.extend(p["maxHeroAvatarUrl"] for p in players if p.get("isAuth") and p.get("maxHeroAvatarUrl"))
+        images = zfile.load_battle_report_images(sources)
+        return zfile.save_battle_power_image(render(dict(power_data, players=players), images, prediction=prediction))
 
     @staticmethod
     def rounded(data):
@@ -579,13 +547,21 @@ class BattlePowerHistory:
         return params
 
     @staticmethod
-    def saved_response(power_data, gen_image, with_ai_analysis=False):
+    def saved_response(power_data, gen_image, with_ai_analysis=False, *, gameseq=None, roleid=None):
         if with_ai_analysis and not power_data.get("aiAnalysis"):
             my_lineup = [player for player in power_data.get("players", []) if player.get("side") == "my"]
             op_lineup = [player for player in power_data.get("players", []) if player.get("side") == "op"]
             power_data["aiAnalysis"] = _runtime().battle_lineup_ai_process(my_lineup, op_lineup)
         stats = BattlePowerHistory.stats(power_data)
-        pic_path = BattlePowerHistory.image(power_data) if gen_image else ""
+        pic_path = ""
+        if gen_image:
+            # A single saved evaluation can be requested by different players in this match.
+            view = power_data.copy()
+            if gameseq is not None:
+                view["GameSeq"] = str(gameseq)
+            if roleid is not None:
+                view["roleid"] = roleid
+            pic_path = BattlePowerHistory.image(view)
         return BattlePowerHistory.message(power_data),pic_path,stats,power_data
 
     @staticmethod
@@ -635,13 +611,14 @@ class BattlePowerHistory:
         progress["event"].set()
 
     @staticmethod
-    def wait_in_progress(gameseq, progress, gen_image, with_ai_analysis=False):
+    def wait_in_progress(gameseq, progress, gen_image, with_ai_analysis=False, *, roleid=None):
         gameseq = str(gameseq)
         _runtime().log_message(f"BATTLE_POWER_WAIT_IN_PROGRESS: GameSeq={gameseq}")
         progress["event"].wait()
         saved_power_data = BattlePowerHistory.load(gameseq)
         if saved_power_data:
-            return BattlePowerHistory.saved_response(saved_power_data, gen_image, with_ai_analysis)
+            return BattlePowerHistory.saved_response(
+                saved_power_data, gen_image, with_ai_analysis, gameseq=gameseq, roleid=roleid)
         if progress.get("error"):
             raise Exception(f"battle_power_process_wait_failed: GameSeq={gameseq} {progress['error']}")
         if BattlePowerHistory.failed_exists(gameseq):
@@ -658,13 +635,15 @@ def battle_power_process(gameSvrId, relaySvrId, gameseq, pvptype, roleid, spoile
     if (not spoiler_info):
         saved_power_data = BattlePowerHistory.load(gameseq)
         if saved_power_data:
-            return BattlePowerHistory.saved_response(saved_power_data, gen_image, with_ai_analysis)
+            return BattlePowerHistory.saved_response(
+                saved_power_data, gen_image, with_ai_analysis, gameseq=gameseq, roleid=roleid)
         if BattlePowerHistory.failed_exists(gameseq):
             raise Exception(f"battle_power_process_skipped_failed: GameSeq={gameseq}")
         if save_power_history:
             progress, is_owner = BattlePowerHistory.begin_in_progress(gameseq)
             if not is_owner:
-                return BattlePowerHistory.wait_in_progress(gameseq, progress, gen_image, with_ai_analysis)
+                return BattlePowerHistory.wait_in_progress(
+                    gameseq, progress, gen_image, with_ai_analysis, roleid=roleid)
     try:
         ret = _runtime().coplayer_process(
             gameSvrId,

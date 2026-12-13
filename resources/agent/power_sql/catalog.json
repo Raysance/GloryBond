@@ -112,7 +112,8 @@
       "heroShowCnt": "该英雄历史总场次",
       "winNum": "该英雄历史胜场",
       "loseNum": "该英雄历史败场",
-      "maxHeroPower": "最高英雄战力",
+      "maxHeroName": "评估时营地返回的战力最高英雄名。旧快照缺少此字段，只在有地区称号的英雄中取最高值",
+      "maxHeroPower": "对应英雄的战力，-1 表示未取得",
       "betterHeroPower": "底蕴计算采用的高战力英雄基准",
       "nickname": "评估时游戏昵称，不用于定位配置成员",
       "side": "原始采集视角my或op，只用于同局阵营关系",
@@ -126,7 +127,7 @@
       "totalCnt": "累计场次，不跨局求和",
       "mvpCnt": "历史MVP次数，不跨局求和",
       "heroTag": "该英雄荣耀称号",
-      "maxHeroTag": "最高英雄称号",
+      "maxHeroTag": "战力最高英雄的地区称号，可为空。旧快照合并保存战力、称号及英雄名",
       "requestErrorCount": "采集错误数量；正文不公开，NULL表示旧数据未保存错误列表"
     }
   },

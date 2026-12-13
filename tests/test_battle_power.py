@@ -1,11 +1,12 @@
 import json
 import unittest
+from unittest.mock import patch
 
 from tools.debugger import import_project_module
 
 
 BATTLE_POWER = import_project_module("glorybond.features.game.battle_power")
-GEN_COPLAYER = import_project_module("glorybond.rendering.gen_coplayer_analyses")
+POWER_CARD = import_project_module("glorybond.rendering.gen_battle_power")
 ZFILE = import_project_module("glorybond.storage.files")
 ZFUNC = import_project_module("glorybond.features.facade")
 
@@ -20,22 +21,6 @@ class FakeEvaluatorPool:
 
     def ltrim(self, key, start, end):
         self.trim_calls.append((key, start, end))
-
-
-class FakeCoPlayerProcess:
-    instances = []
-
-    def __init__(self):
-        self.players = []
-        self.generated = None
-        self.__class__.instances.append(self)
-
-    def add_player(self, **kwargs):
-        self.players.append(kwargs)
-
-    def gen(self, path, title, subtitle):
-        self.generated = (path, title, subtitle)
-        return path, True
 
 
 def _unauthorized_player(index, hero_name):
@@ -64,6 +49,59 @@ def _unauthorized_player(index, hero_name):
 
 
 class BattlePowerTests(unittest.TestCase):
+    def test_highest_hero_includes_unranked_entries_outside_the_three_formula_samples(self):
+        heroes = [
+            {"basicInfo": {"title": "赵云", "heroFightPower": 6000},
+             "honorTitle": {"rank": 13, "desc": {"full": "杭州市第13名"}}},
+            {"basicInfo": {"title": "张飞", "heroFightPower": 8000},
+             "honorTitle": {"rank": 7, "desc": {"full": "广东省第7名"}}},
+            {"basicInfo": {"title": "关羽", "heroFightPower": 7000}},
+            {"basicInfo": {"title": "李白", "heroFightPower": "12345"}, "honorTitle": None},
+            {"basicInfo": {"title": "韩信", "heroFightPower": 12345}},
+            {"basicInfo": {"title": "缺失", "heroFightPower": "nan"}}, None,
+        ]
+        result = BATTLE_POWER._hero_powers(heroes, "赵云", 6000)
+        self.assertEqual(result["betterHeroPower"], 7000)
+        self.assertEqual(result["maxHeroName"], "李白")
+        self.assertEqual(result["maxHeroPower"], 12345)
+        self.assertEqual(result["maxHeroTag"], "")
+        self.assertIn("杭州市", result["heroTag"])
+        titled = BATTLE_POWER._hero_powers(heroes[:2], "赵云", 6000)
+        self.assertEqual(titled["maxHeroName"], "张飞")
+        self.assertIn("广东省", titled["maxHeroTag"])
+        self.assertNotIn("Top", titled["maxHeroTag"])
+        missing = BATTLE_POWER._hero_powers([], "赵云", 6000)
+        self.assertEqual(missing["betterHeroPower"], 6000)
+        self.assertFalse(missing["maxHeroName"])
+
+    def test_legacy_hero_is_labeled_as_titled_only_without_mutating_the_snapshot(self):
+        old = {"isAuth": True, "side": "my", "heroName": "赵云", "heroAvatarUrl": "current",
+               "maxHeroTag": "Top 12680\n广东省第23李白", "maxHeroPower": 12680}
+        other = {"isAuth": True, "side": "op", "heroName": "李白", "heroAvatarUrl": "existing"}
+        with (patch.object(ZFILE, "load_battle_report_images", return_value={}) as load,
+              patch.object(POWER_CARD.ui.Card, "text", autospec=True) as text,
+              patch.object(ZFILE, "save_battle_power_image")):
+            BATTLE_POWER.BattlePowerHistory.image({"players": [old, other]})
+        self.assertEqual(set(load.call_args.args[0]), {"current", "existing"})
+        labels = [call.args[3] for call in text.call_args_list]
+        self.assertIn("上榜最高战力", labels)
+        self.assertIn("广东省第23名", labels)
+        self.assertIn("12,680", labels)
+        self.assertNotIn("Top", str(labels))
+        self.assertNotIn("maxHeroName", old)
+        self.assertEqual(old["maxHeroTag"], "Top 12680\n广东省第23李白")
+
+    def test_hero_artwork_only_uses_known_names_and_authorized_players(self):
+        players = [{"isAuth": True, "maxHeroName": "甲"}, {"isAuth": False, "maxHeroName": "乙"},
+                   {"isAuth": True, "maxHeroName": "未知英雄"}]
+        with patch.multiple(BATTLE_POWER, HeroList={"1": "甲", "2": "乙"},
+                            player_client_config={"hero_avatar_url_template": "image/{hero_id}"}):
+            first, hidden, unknown = BATTLE_POWER._report_players(players)
+        self.assertEqual(first["maxHeroAvatarUrl"], "image/1")
+        self.assertNotIn("maxHeroAvatarUrl", hidden)
+        self.assertIsNone(unknown["maxHeroAvatarUrl"])
+        self.assertNotIn("maxHeroAvatarUrl", players[0])
+
     def test_history_helpers_keep_message_stats_and_rounding_contract(self):
         payload = {
             "mySide": {"level": 12.3456, "tier": 6.789},
@@ -105,20 +143,6 @@ class BattlePowerTests(unittest.TestCase):
         self.assertEqual(pool.trim_calls[0][1:], (-3, -1))
 
     def test_spoiler_analysis_keeps_ten_player_output_without_api_fetches(self):
-        originals = {
-            "generator": GEN_COPLAYER.CoPlayerProcess,
-            "matchup": ZFUNC.hero_matchup_process,
-            "official": ZFUNC.wzry_get_official,
-        }
-        FakeCoPlayerProcess.instances = []
-        GEN_COPLAYER.CoPlayerProcess = FakeCoPlayerProcess
-        ZFUNC.hero_matchup_process = lambda my_side, op_side: {
-            "winRate": None,
-            "sampleMatches": 0,
-        }
-        ZFUNC.wzry_get_official = lambda **kwargs: self.fail(
-            f"unexpected official API call: {kwargs}"
-        )
         red_roles = [_unauthorized_player(index, "赵云") for index in range(1, 6)]
         blue_roles = [_unauthorized_player(index, "韩信") for index in range(6, 11)]
         spoiler = {
@@ -128,27 +152,24 @@ class BattlePowerTests(unittest.TestCase):
             "redRoles": red_roles,
             "blueRoles": blue_roles,
         }
-        try:
+        with (
+            patch.object(ZFUNC, "hero_matchup_process", return_value={"winRate": None, "sampleMatches": 0}),
+            patch.object(ZFUNC, "wzry_get_official", side_effect=AssertionError("unexpected official API call")),
+            patch.object(ZFILE, "load_battle_report_images", return_value={}),
+            patch.object(POWER_CARD, "render", wraps=POWER_CARD.render) as render,
+            patch.object(ZFILE, "save_battle_power_image", return_value="prediction.png") as save,
+            patch.object(ZFUNC.BattlePowerHistory, "save") as archive,
+        ):
             text, image_path, stats, power_data = ZFUNC.coplayer_process(
-                -1,
-                -1,
-                "battle-1",
-                -1,
-                1,
-                spoiler,
-                return_power_data=True,
+                -1, -1, -1, -1, 1, spoiler, return_power_data=True, save_power_history=True,
             )
-        finally:
-            GEN_COPLAYER.CoPlayerProcess = originals["generator"]
-            ZFUNC.hero_matchup_process = originals["matchup"]
-            ZFUNC.wzry_get_official = originals["official"]
-
         self.assertIn("我方底蕴：unknown", text)
-        self.assertEqual(image_path, ZFILE.battle_power_image_path())
+        self.assertEqual(image_path, "prediction.png")
         self.assertEqual(stats["my_side_level"], 0)
         self.assertEqual(len(power_data["players"]), 10)
-        self.assertEqual(len(FakeCoPlayerProcess.instances[0].players), 10)
-        self.assertEqual(FakeCoPlayerProcess.instances[0].generated[1], "对局预言")
+        render.assert_called_once_with(power_data, {}, prediction=True)
+        self.assertEqual(save.call_args.args[0].width, 1200)
+        archive.assert_not_called()
 
     def test_process_reuses_saved_history_without_recomputing(self):
         history = ZFUNC.BattlePowerHistory
@@ -160,10 +181,12 @@ class BattlePowerTests(unittest.TestCase):
         saved = {"GameSeq": "123", "players": []}
         history.load = staticmethod(lambda gameseq: saved)
         history.saved_response = staticmethod(
-            lambda payload, gen_image, with_ai_analysis=False: (
+            lambda payload, gen_image, with_ai_analysis=False, *, gameseq, roleid: (
                 payload["GameSeq"],
                 gen_image,
                 with_ai_analysis,
+                gameseq,
+                roleid,
             )
         )
         ZFUNC.coplayer_process = lambda *args, **kwargs: self.fail(
@@ -184,7 +207,7 @@ class BattlePowerTests(unittest.TestCase):
             history.saved_response = originals["saved_response"]
             ZFUNC.coplayer_process = originals["coplayer"]
 
-        self.assertEqual(result, ("123", False, True))
+        self.assertEqual(result, ("123", False, True, "123", 4))
 
     def test_history_save_accepts_postgres_only_write_without_json_archive(self):
         history = ZFUNC.BattlePowerHistory

@@ -85,7 +85,7 @@ class BattleDetailBusinessTests(unittest.TestCase):
         ZFILE.battle_exhibit_image_path = lambda: "/tmp/exhibit.png"
         ZFILE.writerl = lambda path, payload: writes.append((path, payload))
         GEN_BATTLE.generate_battle_ui_image = (
-            lambda source, target: images.append((source, target))
+            lambda source, target, *, gameseq: images.append((source, target, gameseq))
         )
         try:
             message, image_path, map_name = ZFUNC.btldetail_process(
@@ -117,7 +117,7 @@ class BattleDetailBusinessTests(unittest.TestCase):
         self.assertIn("With: Bob(8.0)", message)
         self.assertIn("https://example/battle", message)
         self.assertEqual(writes, [("/tmp/fixed.json", battle)])
-        self.assertEqual(images, [("/tmp/fixed.json", "/tmp/exhibit.png")])
+        self.assertEqual(images, [("/tmp/fixed.json", "/tmp/exhibit.png", "3")])
 
 
 if __name__ == "__main__":

@@ -1106,20 +1106,6 @@ def player_client_battle_assets():
             "skills": skills}
 
 
-def battle_report_fonts():
-    from PIL import ImageFont
-
-    paths = ["/usr/share/fonts/chinese/simhei.ttf", "C:/Windows/Fonts/simhei.ttf",
-             os.path.join(project_root, "resources", "fonts", "noto-sans-sc", "NotoSansSC-VF.ttf")]
-    fonts = {"emoji": None}
-    for name, size in dict(title=28, large=20, medium=16, small=14, tiny=12, micro=10).items():
-        path = next((path for path in paths if os.path.isfile(path)), None)
-        fonts[name] = load_project_font(path, size) if path else ImageFont.load_default()
-        if name in ("title", "large", "medium"):
-            fonts[name + "_bold"] = load_project_font(path, size + 2, weight=600) if path else fonts[name]
-    return fonts
-
-
 def load_battle_report_image(url, *, max_cache_age=None, download_timeout=None):
     """Reuse original decoded assets across sizes; persist public thumbnails through IO."""
     import hashlib
@@ -1207,15 +1193,19 @@ def save_watch_frame(jpeg):
 
 def load_watch_lineup_images(data):
     """Reuse the original hero artwork, then load all supplied avatars in parallel."""
+    players = [player for team in data["teams"] for player in team["players"]]
+    return load_battle_report_images(player.get(key) for key in ("hero_icon", "role_icon") for player in players)
+
+
+def load_battle_report_images(sources):
+    """Resolve a bounded set of public report icons, tolerating individual failures."""
     from concurrent.futures import ThreadPoolExecutor, wait
 
-    players = [player for team in data["teams"] for player in team["players"]]
     images = {}
-    urls = list(dict.fromkeys(player[key] for key in ("hero_icon", "role_icon")
-                              for player in players if player.get(key) and player[key] not in images))
+    urls = list(dict.fromkeys(url for url in sources if url))
     if not urls:
         return images
-    pool = ThreadPoolExecutor(max_workers=min(40, len(urls)), thread_name_prefix="watch-artwork")
+    pool = ThreadPoolExecutor(max_workers=min(40, len(urls)), thread_name_prefix="battle-artwork")
     futures = {pool.submit(load_battle_report_image, url, max_cache_age=604800, download_timeout=8): url
                for url in urls[:40]}
     try:
@@ -1228,6 +1218,14 @@ def load_watch_lineup_images(data):
         return images
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
+
+
+def save_battle_power_image(image):
+    """A queued report must retain its own player perspective and GameSeq."""
+    import uuid
+
+    path = os.path.join(temp_path, "temp_files", f"battle_power_{uuid.uuid4().hex}.png")
+    return save_pil_image(image, path, format="PNG")
 
 
 def save_watch_lineup_image(image):

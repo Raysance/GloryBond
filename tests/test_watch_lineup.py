@@ -59,25 +59,24 @@ class LineupProjectionTests(unittest.TestCase):
         self.assertIsNone(first['hero_power'])
         self.assertEqual(target['hero_power'], 0)
         self.assertEqual((target['wins'], target['losses'], target['win_rate']), (12, 0, 1))
-        from glorybond.rendering import gen_coplayer_analyses as renderer
+        from glorybond.rendering import gen_battle_power as renderer
         from glorybond.storage import files
         from glorybond.integrations import camp
         with patch.object(files, 'load_watch_lineup_images', return_value={}), \
              patch.object(files, 'save_watch_lineup_image', return_value='/tmp/lineup.png'), \
-             patch.object(renderer, 'render_player_strength_image') as render, \
+             patch.object(renderer, 'render_lineup', wraps=renderer.render_lineup) as render, \
              patch.object(camp, 'query', side_effect=AssertionError('No supplemental request')):
             self.assertEqual(business.render_watch_lineup_file(data), '/tmp/lineup.png')
-        players = render.call_args.args[0]
-        self.assertEqual((players[0].name, players[0].side), ('目标', 'my'))
-        self.assertEqual(players[0].derived_matches(), 12)
-        self.assertTrue(render.call_args.kwargs['partial_data'])
-        self.assertEqual(render.call_args.kwargs['team_labels'], ('我方', '对方'))
-        for player in players:
-            for field in ('single_level', 'avg_score', 'total_cnt', 'mvp_cnt', 'power', 'auth'):
-                self.assertIsNone(getattr(player, field), field)
-        self.assertNotIn('font_loader', render.call_args.kwargs)
-        self.assertIsNotNone(players[0].score)
-        self.assertIsNone(players[1].score)
+        ours, theirs = render.call_args.args[0]
+        self.assertEqual((ours[0]['name'], ours[0]['games']), ('目标', 12))
+        self.assertEqual(render.call_args.kwargs['labels'], ('我方', '对方'))
+        self.assertIsNotNone(ours[0]['score'])
+        self.assertIsNone(theirs[0]['score'])
+        self.assertIsNone(theirs[0]['games'])
+        self.assertNotIn("score", target)
+        for player in ours + theirs:
+            for field in ('singleLevel', 'totalCnt', 'mvpCnt', 'powerNum', 'isAuth', 'roleId', 'userId'):
+                self.assertNotIn(field, player)
 
     def test_color_score_uses_only_available_metrics(self):
         row = dict(hero_power=None, wins=None, losses=None, win_rate=None)
@@ -87,6 +86,28 @@ class LineupProjectionTests(unittest.TestCase):
         self.assertIsNone(available_metric_score({**row, 'wins': 100}))
         self.assertGreater(available_metric_score({**row, 'hero_power': 10000}),
                            available_metric_score({**row, 'hero_power': 1000}))
+
+    def test_lineup_retains_member_flag_without_ids_or_fabricated_power(self):
+        from glorybond.rendering import battle_cards as ui
+        from glorybond.storage import files
+
+        raw = {'battleID': 'live-only', 'camp1': [{'roleId': 91, 'heroFightValue': 0}], 'camp2': []}
+        with patch.object(ui.settings, 'extra_roleidlist', {'test': '91'}):
+            data = prepare_watch_lineup(raw, role_id=88)
+        self.assertTrue(data['teams'][0]['players'][0]['is_member'])
+        self.assertNotIn('roleId', str(data))
+        with (
+            patch.object(files, 'load_watch_lineup_images', return_value={}),
+            patch.object(files, 'save_watch_lineup_image') as save,
+            patch.object(ui.Card, 'gauge', autospec=True) as gauge,
+            patch.object(ui.Card, 'text', autospec=True) as text,
+        ):
+            business.render_watch_lineup_file(data)
+        self.assertEqual(save.call_args.args[0].width, 1200)
+        labels = {call.args[3] for call in text.call_args_list}
+        self.assertTrue({'阵营1', '阵营2', '英雄战力', '英雄场次', '英雄胜率', '0', '—'} <= labels)
+        self.assertFalse({'个人底蕴', '总MVP率', '我方', '对方', 'GameSeq live-only'} & labels)
+        gauge.assert_not_called()
 
     def test_response_artwork_can_use_other_public_cdn_hosts(self):
         row = prepare_watch_lineup({'battleID': 'b', 'camp1': [

@@ -1,4 +1,4 @@
-"""Render only facts present in the watch response using the strength template."""
+"""Project only the watch response into the shared QQ lineup card."""
 import math
 from urllib.parse import urlsplit
 
@@ -54,6 +54,9 @@ def prepare_watch_lineup(battle_info, *, role_id):
     battle_id = battle_info.get("battleID")
     if type(battle_id) not in (str, int) or not str(battle_id).strip() or str(battle_id) == "0":
         return None
+    from glorybond.rendering.battle_cards import member_lookup
+
+    is_member = member_lookup()
     teams = []
     for camp in (1, 2):
         rows = battle_info.get(f"camp{camp}") or []
@@ -71,6 +74,7 @@ def prepare_watch_lineup(battle_info, *, role_id):
                             "losses": _number(raw.get("lost"), integer=True),
                             "win_rate": _win_rate(raw.get("winRate")),
                             "hero_power": _number(raw.get("heroFightValue"), integer=True),
+                            "is_member": is_member(raw),
                             "is_target": bool(role_id) and str(raw.get("roleId")) == str(role_id)})
         teams.append({"camp": camp, "players": players})
     if not any(team["players"] for team in teams):
@@ -93,7 +97,7 @@ def available_metric_score(player):
 
 
 def render_watch_lineup_file(data):
-    from glorybond.rendering.gen_coplayer_analyses import PlayerInfo, render_player_strength_image
+    from glorybond.rendering.gen_battle_power import render_lineup
     from glorybond.storage.files import load_watch_lineup_images, save_watch_lineup_image
 
     teams = list(data["teams"])
@@ -102,14 +106,13 @@ def render_watch_lineup_file(data):
     if len(target_teams) == 1:
         teams.sort(key=lambda team: team is not target_teams[0])
         labels = ("我方", "对方")
-    players = [PlayerInfo(
-        name=player["name"] or "", hero_name=player["hero_name"],
-        avatar_path=player["role_icon"], hero_avatar_url=player["hero_icon"],
-        hero_power=player["hero_power"], wins=player["wins"], losses=player["losses"],
-        win_rate=player["win_rate"], score=available_metric_score(player), side="my" if index == 0 else "op",
-    ) for index, team in enumerate(teams) for player in team["players"]]
-    image = render_player_strength_image(
-        players, title="本局双方阵容", subtitle=data["map_name"],
-        partial_data=True, images=load_watch_lineup_images(data), team_labels=labels,
-    )
+    lineups = []
+    for team in teams:
+        lineup = []
+        for player in team["players"]:
+            wins, losses = player["wins"], player["losses"]
+            games = wins + losses if wins is not None and losses is not None else None
+            lineup.append(dict(player, games=games, score=available_metric_score(player)))
+        lineups.append(lineup)
+    image = render_lineup(lineups, load_watch_lineup_images(data), labels=labels, map_name=data["map_name"])
     return save_watch_lineup_image(image)

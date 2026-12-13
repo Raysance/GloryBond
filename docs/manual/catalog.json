@@ -1127,7 +1127,20 @@
       "parent": "games",
       "summary": "个人战绩查询与战报；当天查询附带的单局详情直接取最新一局，包含匹配、共鸣之战等娱乐模式，不按模式向前筛选旧对局。客户端失败或未收到娱乐流时，恢复同账号同角色最近保存的客户端对局，跨日共鸣仍保留在网页列表，日统计不重复计入。",
       "keywords": [
-        "个人战绩"
+        "个人战绩",
+        "战局图",
+        "蓝色竖条",
+        "GameSeq"
+      ],
+      "code": [
+        {
+          "path": "src/glorybond/rendering/gen_battle_res.py",
+          "symbol": "BattleUIGenerator.render"
+        },
+        {
+          "path": "src/glorybond/rendering/battle_cards.py",
+          "symbol": "Card.team"
+        }
       ],
       "document": {
         "path": "docs/manual/chapters/games.md",
@@ -1896,6 +1909,7 @@
         "样本",
         "百分比",
         "评估",
+        "最高战力英雄",
         "平均"
       ],
       "code": [
@@ -1906,6 +1920,14 @@
         {
           "path": "src/glorybond/features/game/battle_power.py",
           "symbol": "power_rank_process"
+        },
+        {
+          "path": "src/glorybond/features/game/battle_power.py",
+          "symbol": "_hero_powers"
+        },
+        {
+          "path": "src/glorybond/rendering/gen_battle_power.py",
+          "symbol": "render"
         }
       ],
       "document": {
@@ -2442,6 +2464,10 @@
         {
           "path": "src/glorybond/features/game/watch_lineup.py",
           "symbol": "prepare_watch_lineup"
+        },
+        {
+          "path": "src/glorybond/rendering/gen_battle_power.py",
+          "symbol": "render_lineup"
         },
         {
           "path": "src/glorybond/storage/watch_lineups.py",

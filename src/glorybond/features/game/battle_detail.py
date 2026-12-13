@@ -183,7 +183,7 @@ def btldetail_process(
                 image_path = battle_exhibit_image_path()
             except TypeError:
                 raise error
-        if gen_battle_res.generate_battle_ui_image(json_output_path, image_path) is False:
+        if gen_battle_res.generate_battle_ui_image(json_output_path, image_path, gameseq=gameseq) is False:
             raise RuntimeError("战局分享图片生成失败")
 
     if individual_show:
