@@ -168,6 +168,45 @@ class ComposerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(answer.history_text, draft)
         self.assertEqual(model.requests, [])
 
+    async def test_empty_reply_repair_drops_whitespace_and_keeps_the_comparison(self):
+        brief = "你的占比低于整体，但缺少同级随机分组的对照，判断不了哪种分组更均衡。"
+        draft = brief + "\n\n" + "整体统计来自已完成的对局。" * 10
+        ctx = FinalizationContext(RunRequest("比同级随机分组更均衡吗？", "session",
+                                  Principal("owner", frozenset({"roleplay.use"}))), draft, [])
+        model = ScriptedModel([{"role": "assistant", "content": " " * 95}, response(brief)])
+        answer = await ReplyComposer(model=model, roles=Roles()).finalize(ctx, AsyncMock())
+        self.assertEqual(answer.variants, {"chat": brief, "detailed": draft})
+        self.assertEqual(answer.history_text, draft)
+        self.assertEqual(model.schemas, [[], []])
+        repair = model.requests[1]
+        self.assertFalse(any(not msg["content"].strip() for msg in repair))
+        self.assertIn("50字", repair[-1]["content"])
+        self.assertIn("比较对象", repair[0]["content"])
+
+    async def test_failed_repair_keeps_the_complete_opening_and_full_history(self):
+        opening = "第二周打得最吃力，20场只赢6场。这是这次的低谷，还看不出每个赛季都会如此。"
+        draft = opening + "\r\n\r\n" + DETAIL
+        ctx = FinalizationContext(context().request, draft, [])
+        model = ScriptedModel([response("长" * 108), response("新增了999局。")])
+        answer = await ReplyComposer(model=model, roles=Roles()).finalize(ctx, AsyncMock())
+        self.assertTrue(answer.metadata["degraded"])
+        self.assertEqual(answer.text, opening + "（原文节选）")
+        self.assertEqual(answer.variants, {"chat": answer.text, "detailed": draft})
+        self.assertEqual(answer.history_text, draft)
+        self.assertEqual(len(model.requests), 2)
+        self.assertIn("108字，最多100字", model.requests[1][-1]["content"])
+
+    async def test_degraded_reply_never_slices_a_long_or_incomplete_opening(self):
+        for first in ("长" * 101 + "。", "情况如下：", "**下面是结论。**", "## 结论。"):
+            with self.subTest(first=first[:8]):
+                draft = first + "\n\n" + DETAIL
+                ctx = FinalizationContext(context().request, draft, [])
+                composer = ReplyComposer(model=ScriptedModel([response("999局。")]),
+                                         roles=Roles(), policy=ReplyPolicy(max_attempts=1))
+                answer = await composer.finalize(ctx, AsyncMock())
+                self.assertEqual(answer.variants, {"chat": draft, "detailed": draft})
+                self.assertEqual(answer.history_text, draft)
+
     async def test_invalid_detail_edit_uses_the_existing_repair_budget(self):
         invalid = {"role": "assistant", "content": json.dumps({"chat": CHAT, "detailed": "结论不错。"})}
         model = ScriptedModel([invalid, response()])

@@ -31,7 +31,8 @@ def fixture_cases():
     powers, participants = [], []
     for game in range(101, 105):
         mode = '排位赛' if game != 104 else '大乱斗'
-        payload = dict(GameSeq=str(game), gameTime='source-label', gameResult='胜利',
+        result = {102: True, 103: False}.get(game, '胜利')
+        payload = dict(GameSeq=str(game), gameTime='source-label', gameResult=result,
             gameSvrId='private-server', relaySvrId='private-relay', roleid='private-role',
             mySide={'level':50,'tier':2,'authCnt':1,'requestErrors':['private-error']},
             opSide={'level':60,'tier':3,'authCnt':2,'requestErrors':[]}, players=players,
@@ -39,7 +40,7 @@ def fixture_cases():
             customBusiness={'newMetric':99})
         if game == 102:
             payload['matchup'] = None
-        powers.append((game, mode, '2026-11-05', 50, 60, 2, 3, '胜利', payload))
+        powers.append((game, mode, '2026-11-05', 50, 60, 2, 3, str(result), payload))
         participants.extend((game,i,11+i,21+i,p['nickname'],p['side'],'hero',1000+i,.6,8,10+i,p)
                             for i,p in enumerate(players))
     for game, size, authorizations, level in [
@@ -71,10 +72,10 @@ def fixture_cases():
             ('main',90,epoch-30*86400,'battle_record'), ('main',100,epoch-3600,'battle_record'),
             ('main',101,epoch,'battle_record'), ('main',103,epoch+86400,'battle_record'),
             ('extra',50,epoch-8*86400,'battle_participant'), ('extra',101,epoch,'battle_participant')],
-            [('player_key','text'),('game_seq','bigint'),('game_time_epoch','bigint'),('record_source','text')]),
-        'chat_battle_record_keys': fixture_relation([(101,'2026-11-01',epoch),(101,'2026-11-01',epoch),
-            (103,'2026-11-02',epoch+86400),(104,'2026-11-01',epoch)],
-            [('game_seq','bigint'),('snapshot_date','date'),('game_time_epoch','bigint')]),
+            [('player_key','text'),('game_seq','bigint'),('game_start_time_epoch','bigint'),('record_source','text')]),
+        'chat_battle_record_keys': fixture_relation([(101,'2026-11-01',epoch+600,epoch)] * 2 + [
+            (103,'2026-11-02',epoch+87000,epoch+86400),(104,'2026-11-01',epoch+600,epoch)],
+            [('game_seq','bigint'),('snapshot_date','date'),('game_time_epoch','bigint'),('game_start_time_epoch','bigint')]),
     }
     bindings = [{'player_key':'main','role_id':11,'user_id':21}, {'player_key':'extra','role_id':12,'user_id':22}]
     scope = {'start_at':'2026-11-02T00:00:00+08:00','end_at':'2026-11-03T00:00:00+08:00'}
@@ -86,6 +87,9 @@ def fixture_cases():
         ('opponent_and_unknown', "SELECT other.player_key, other.participant_payload->>'customMetric' AS metric FROM hok.chat_battle_power_players me JOIN hok.chat_battle_power_players other ON me.game_seq=other.game_seq WHERE me.player_key='main' AND me.side='my' AND other.side='op' ORDER BY other.participant_index",scope,
          [{'player_key':'extra','metric':'43'},{'player_key':None,'metric':'44'}]),
         ('perspective', "SELECT participant_result, participant_side_level::int AS own FROM hok.chat_battle_power_players WHERE player_key='extra'", scope,[{'participant_result':'失败','own':60}]),
+        ('boolean_perspectives', "SELECT game_seq, player_key, participant_result FROM hok.chat_battle_power_players WHERE game_seq IN (102,103) AND player_key IN ('main','extra') ORDER BY game_seq, player_key", {},
+         [{'game_seq':g,'player_key':k,'participant_result':r} for g,k,r in
+          [(102,'extra','失败'), (102,'main','胜利'), (103,'extra','胜利'), (103,'main','失败')]]),
         ('unknown_side', "SELECT participant_result FROM hok.chat_battle_power_players WHERE participant_index=3",scope,[{'participant_result':None}]),
         ('undated_json', "SELECT game_seq, payload->'matchup' AS matchup FROM hok.chat_battle_power WHERE game_seq=102",{},[{'game_seq':102,'matchup':None}]),
         ('undated_excluded', 'SELECT game_seq FROM hok.chat_battle_power WHERE game_seq=102',scope,[]),

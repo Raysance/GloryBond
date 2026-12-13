@@ -77,12 +77,17 @@ def source_urls(text):
 
 
 def validate_chat(content, evidence, policy):
+    if not content.strip():
+        raise ValueError("未返回内容，请直接输出包含chat的JSON对象")
     reply = ChatReply.model_validate_json(content)
     reply.chat = reply.chat.strip()
     if not reply.chat:
         raise ValueError("群聊回复不得为空")
     if len(reply.chat) > policy.chat_max_chars:
-        raise ValueError("回复超过长度限制，请压缩句子而非截断内容")
+        raise ValueError(
+            f"chat有{len(reply.chat)}字，最多{policy.chat_max_chars}字。"
+            "保留直接回答问题的核心句和影响判断的条件，删去次要细节，不截断句子"
+        )
     if (
         "```" in reply.chat
         or "**" in reply.chat
@@ -149,12 +154,26 @@ def reply_instruction(policy):
         "answer是主模型已完成的完整回复，包含本轮的对象、事实和语气；你只负责生成它的简版。"
         "question和input_reference提供当前提问的来源关系，不重新调查或重新解释用户意图。"
         + contract +
-        "提取正文中最有用的一至三句，保持同一对象、立场、确定程度、数字关系和来源。"
+        "选取能直接回答question的一两句，单独读也能明白在说谁、判断是什么，保留会改变结论的条件。"
+        "数据回答优先摘用已说清结论的开头，保留最有解释力的一组事实及其含义。"
+        "即使不能下定论，也保留能确认的具体发现。保留原文的比较对象、确定程度、数字关系和来源，不新增计算。"
         "不能增加归因、调侃对象、执行状态或新的话题；无法保留的复杂数字整组省略。"
         "作品保留代表原句，完整内容在详细版中；引文、代码及事实关系不作重构。"
         "已有角色语气自然保留，使用纯文本，不加标题、列表、表格或额外邀请。"
         f"chat最多{policy.chat_max_chars}字，详细正文保持原样。"
     )
+
+
+def fallback_brief(draft, policy):
+    """Label an opening excerpt since later paragraphs may qualify it."""
+    paragraphs = re.split(r"\r?\n[ \t]*\r?\n", draft.strip(), maxsplit=1)
+    opening = paragraphs[0].strip()
+    if len(paragraphs) < 2 or not opening.endswith(("。", "！", "？", ".", "!", "?")):
+        return draft
+    try:
+        return validate_chat(json.dumps({"chat": opening + "（原文节选）"}), draft, policy)
+    except ValueError:
+        return draft
 
 
 class ReplyComposer:
@@ -167,6 +186,7 @@ class ReplyComposer:
         return self.delivery_history.preserve(answer, context.request) if self.delivery_history else answer
 
     async def finalize(self, context, emit):
+        policy = self.policy
         try:
             async with asyncio.timeout(self.policy.timeout_seconds):
                 snapshot = (
@@ -182,7 +202,6 @@ class ReplyComposer:
                     },
                     "preferences": {"length": "concise", "address": "", "style": ""},
                 }
-                policy = self.policy
                 if snapshot["preferences"]["length"] == "concise":
                     policy = policy.model_copy(
                         update={"chat_max_chars": min(
@@ -255,20 +274,15 @@ class ReplyComposer:
                         )
                         if attempt == self.policy.max_attempts:
                             raise
-                        messages.extend(
-                            [
-                                {
-                                    "role": "assistant",
-                                    "content": message.get("content") or "",
-                                },
-                                {
-                                    "role": "user",
-                                    "content": "刚才JSON未通过检查："
-                                    + str(exc)[:400]
-                                    + "。只修正输出结构、长度和表达，保留已有事实；不要创造数据或新动作。",
-                                },
-                            ]
-                        )
+                        previous = message.get("content") or ""
+                        if previous.strip():
+                            messages.append({"role": "assistant", "content": previous})
+                        messages.append({
+                            "role": "user",
+                            "content": f"刚才JSON未通过检查：{str(exc)[:400]}。"
+                            f"只修正结构和表达，chat尽量控制在{policy.chat_max_chars // 2}字以内，"
+                            "保留原文判断及必要条件，不增加数据或动作。",
+                        })
                         continue
                     return self.preserve_history(FinalAnswer(
                         detailed if variant == "detailed" else chat,
@@ -289,11 +303,12 @@ class ReplyComposer:
                 "reply.failure", {"error": str(exc)[:1000], "type": type(exc).__name__}
             )
             await emit("run.warning", {"error": "回复整理未完成，保留原始回答。"})
+            brief = fallback_brief(context.draft, policy)
             return self.preserve_history(FinalAnswer(
-                context.draft,
+                context.draft if policy.select_delivery_variant else brief,
                 variants={
                     "detailed": context.draft,
-                    "chat": context.draft,
+                    "chat": brief,
                 },
                 metadata={"default_variant": "detailed" if self.policy.select_delivery_variant else "chat", "degraded": True},
                 history_text=context.draft,

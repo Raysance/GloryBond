@@ -30,6 +30,20 @@ def validate(sql, params=None, catalog=CATALOG):
 
 
 class PowerContractTests(unittest.TestCase):
+    def test_participant_result_converts_both_saved_formats_by_side(self):
+        view = parse_one(DEFINITIONS['chat_battle_power_players'], read='postgres')
+        result = next(col for col in view.selects if col.alias == 'participant_result')
+        sql = (f"SELECT {result.sql(dialect='sqlite')} FROM (SELECT ? AS side) AS participant "
+               "CROSS JOIN (SELECT ? AS game_result) AS power")
+        with sqlite3.connect(':memory:') as db:
+            self.addCleanup(db.close)
+            for saved, own, rival in [('True', '胜利', '失败'), ('False', '失败', '胜利'),
+                                      ('胜利', '胜利', '失败'), ('失败', '失败', '胜利'),
+                                      ('unknown', None, None), (None, None, None)]:
+                for side, expected in [('my', own), ('op', rival), (None, None)]:
+                    with self.subTest(saved=saved, side=side):
+                        self.assertEqual(db.execute(sql, (side, saved)).fetchone(), (expected,))
+
     def test_catalog_examples_execute_through_the_same_validator_and_compiler(self):
         with patch.dict(worker.CONTEXT, {'definitions': DEFINITIONS,
                 'catalogs': {'hok_sql': GAME_CATALOG, 'power_sql': CATALOG},

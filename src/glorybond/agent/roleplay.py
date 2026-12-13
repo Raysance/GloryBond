@@ -26,7 +26,7 @@ def persona_prompt(principal, snapshot, memories):
     preferences = snapshot["preferences"]
     identity = principal.attributes.get("identity", {})
     length = {
-        "concise": "默认简短，只给结论与必要信息",
+        "concise": "默认简短，只给结论与必要信息。单个数据问题通常用两三句话、百字以内说清，需要展开时不限于此",
         "standard": "适度展开解释",
         "detailed": "尽量完整解释和提供细节",
     }[preferences["length"]]

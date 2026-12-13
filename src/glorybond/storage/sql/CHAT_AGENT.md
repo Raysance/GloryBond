@@ -112,4 +112,6 @@ QQ 消息、图片和轨迹沿用现有出口。trace 请求/响应及工具结�
 
 `match_average_level` 为双方底蕴平均，任一侧无有效值时返回 NULL。参赛者的 `previous_game_time_epoch`（上局开局秒值）、`gap_since_previous_game_seconds` 与前后 `record_source` 来自全模式 `chat_player_battle_facts`，在本轮范围筛选前计算窗口，避免筛掉未评估局、其他模式或区间前一局后制造活动断档。此间隔只反映已收录记录；评估行序不是完整比赛序列。
 
-内部 `chat_power_team_flags` 按 `(game_seq,side)` 聚合完整阵容。人数为5、授权字段全部明确false/0且团队底蕴0/NULL时，项目人机队标记为true；人数或授权信息不全为NULL，有授权者或有效团队底蕴则为false。`participant_side_is_bot` / `rival_side_is_bot` 提供个人视角，整局 `my_side_is_bot` / `opponent_side_is_bot` 保留采集视角。标记不使用player_key、昵称或错误次数。统计分别报告标记未知、人机样本及有效底蕴分母。
+内部 `chat_power_team_flags` 按 `(game_seq,side)` 聚合完整阵容。人数为5、授权字段全部明确false/0且团队底蕴0/NULL时，项目人机队标记为true；人数或授权信息不全为NULL，有授权者或有效团队底蕴则为false。`participant_side_is_bot` / `rival_side_is_bot` 提供个人视角，整局 `my_side_is_bot` / `opponent_side_is_bot` 保留采集视角。标记不使用player_key、昵称或错误次数。分别核对标记未知、人机样本及有效底蕴分母，说明有效范围和影响判断的缺口，按需报告明细。
+
+`participant_result` 将采集方的 `True`、`False` 和中文胜负统一为该参赛者视角的“胜利”或“失败”，对方反转，阵营或结果未知时为 NULL。整局 JSON 保留原值。分析连胜后的对局时，在已收录战绩上按开局前的序列分组，再关联该局评估。把本局结果计入连胜长度，会把本局输掉的场次排除在连胜组之外。
