@@ -203,9 +203,9 @@ class Card:
             for i, part in enumerate(parts):
                 self.text(x, y + (i - (len(parts) - 1) / 2) * 23, part, text_size, TEXT, 550, "c", size - 14)
 
-    def mvp(self, x, y):
-        self.box(x - 36, y - 15, 72, 30, "#fff1d9", 9)
-        self.text(x, y, "MVP", 20, "#a4610c", 750, "c")
+    def mvp(self, x, y, *, scale=1):
+        self.box(x - 36 * scale, y - 15 * scale, 72 * scale, 30 * scale, "#fff1d9", 9 * scale)
+        self.text(x, y, "MVP", 20 * scale, "#a4610c", 750, "c")
 
     def team(self, y, side, headings, rows, *, palette=None, label=None, heading_size=25):
         """Keep each row uniform in height, blending only at the seams."""
@@ -246,16 +246,18 @@ class Card:
         if not headings:
             self.text(600, y + CAP + ROW / 2, "暂无玩家数据", 27, GREY, align="c")
 
-    def metric(self, x, cy, column, value, label, palette, *, me=False, width=111, size=31):
+    def metric(self, x, cy, column, value, label, palette, *, me=False, width=111, size=31, scale=1):
         shade, fill, weight = column.colors(value, palette)
+        width, size = width * scale, size * scale
         if value is None:
             self.text(x, cy, MISSING, size, GREY, 450, "c")
             return
-        self.text(x, cy - 14, label, size, shade, weight, "c", width + 22)
-        self.box(x - width / 2, cy + 22, width, 8, "#dfe8f2" if me else "#eaf0f5", 4)
+        self.text(x, cy - 14 * scale, label, size, shade, weight, "c", width + 22 * scale)
+        left, top, height = x - width / 2, cy + 22 * scale, 8 * scale
+        self.box(left, top, width, height, "#dfe8f2" if me else "#eaf0f5", height / 2)
         length = width * column.fraction(value)
         if length > 0:
-            self.box(x - width / 2, cy + 22, length, 8, fill, min(4, length / 2))
+            self.box(left, top, length, height, fill, min(height, length) / 2)
 
     def finish(self, gameseq):
         self.text(53, self.height - FOOT / 2, "笙煎守味", 22, GREY, 530)

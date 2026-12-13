@@ -218,9 +218,6 @@ def render(data, images, *, prediction=False):
             for p, values in team
         ]
         card.team(y, i, headings if team else (), rows, palette=palettes[i], heading_size=23 if best else 25)
-        count = sum(values.get("level") is not None for _, values in team)
-        if count < len(team):
-            card.text(190, y + ui.CAP / 2, f"计入 {count} 人", 24, ui.GREY, 480)
         for j, (player, values) in enumerate(team):
             top = y + ui.CAP + j * ui.ROW
             _identity(card, player, top, images.get(player.get("heroAvatarUrl")))

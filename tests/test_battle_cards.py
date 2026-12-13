@@ -52,6 +52,7 @@ class BattleCardTests(unittest.TestCase):
                 self.assertIn("对局预言" if prediction else "对局底蕴", labels)
                 self.assertEqual("GameSeq 123" in labels, not prediction)
                 self.assertIn("营地未授权", labels)
+                self.assertFalse(any(str(label).startswith("计入") for label in labels))
                 self.assertNotIn("最高战力英雄", labels)
                 self.assertEqual([call.args[1] for call in text.call_args_list if call.args[3] == "底蕴"],
                                  [call.args[1] for call in gauge.call_args_list])
@@ -251,13 +252,36 @@ class BattleCardTests(unittest.TestCase):
         self.assertEqual(payload["roleid"], 99)
         self.assertNotIn("GameSeq", payload)
 
+    def test_match_summary_shows_both_team_shares_and_rows_start_with_grade(self):
+        me = {"basicInfo": {"roleId": 7, "roleName": "晚风吹过山岗"},
+              "battleStats": {"killCnt": 12, "deadCnt": 11, "assistCnt": 20, "gradeGame": 14.5,
+                              "totalHeroHurtCnt": 200, "totalBeheroHurtCnt": 750}}
+        other = {"basicInfo": {"roleId": 8},
+                 "battleStats": {"killCnt": 28, "totalHeroHurtCnt": 800, "totalBeheroHurtCnt": 250}}
+        data = {"head": {"roleId": 7}, "blueRoles": [me, other],
+                "redRoles": [{"basicInfo": {"roleId": 9}, "battleStats": {"totalBeheroHurtCnt": 4000}}]}
+        with patch.object(UI.Card, "text", autospec=True) as text:
+            BATTLE.BattleUIGenerator().render(data)
+        calls = [c.args[1:5] for c in text.call_args_list]
+        labels = {name: x for x, y, name, size in calls if y == 268}
+        values = {x: (value, size) for x, y, value, size in calls if y == 213}
+        self.assertEqual(values[labels["评分"]], ("14.5", 46))
+        self.assertEqual([value for value, size in values.values() if size == 45], ["12", "11", "20"])
+        self.assertEqual([values[labels[k]] for k in ("参团率", "输出占比", "承伤占比")],
+                         [("80.0%", 36), ("20%", 36), ("75%", 36)])
+        for top in (UI.HEADER, UI.HEADER + UI.CAP + 2 * UI.ROW + UI.GAP):
+            headings = sorted((x, label) for x, y, label, size in calls
+                              if y == top + UI.CAP / 2 and label in ("评分", "KDA", "经济", "输出", "承伤"))
+            self.assertEqual([label for _, label in headings], ["评分", "KDA", "经济", "输出", "承伤"])
+
     def test_full_participation_fits_and_incomplete_totals_do_not_exceed_100_percent(self):
         player = {"basicInfo": {"roleId": 7}, "battleStats": {"killCnt": 10, "assistCnt": 14}}
         for total, expected in ((24, "100%"), (10, UI.MISSING)):
             data = {"head": {"roleId": 7}, "redRoles": [player], "redTeam": {"killCnt": total}}
             with self.subTest(kills=total), patch.object(UI.Card, "text", autospec=True) as text:
                 BATTLE.BattleUIGenerator().render(data)
-                labels = [c.args[3] for c in text.call_args_list if c.args[1:3] == (921, 213)]
+                x = next(c.args[1] for c in text.call_args_list if c.args[3] == "参团率")
+                labels = [c.args[3] for c in text.call_args_list if c.args[1:3] == (x, 213)]
                 self.assertEqual(labels, [expected])
 
     def test_new_evaluation_and_history_render_independent_images_of_the_same_match(self):

@@ -10,8 +10,12 @@ from glorybond.storage import files as zfile
 
 SHARES = {"money": "money", "damage": "totalHeroHurtCnt", "tanked": "totalBeheroHurtCnt"}
 KDA = ("killCnt", "deadCnt", "assistCnt")
-HEADINGS = ((535, "KDA"), (701, "经济"), (826, "输出"), (951, "承伤"), (1091, "评分"))
+GRADE_X, KDA_X = 497, 662
+SHARE_X = (828, 960, 1092)
+HEADINGS = ((GRADE_X, "评分"), (KDA_X, "KDA"), *zip(SHARE_X, ("经济", "输出", "承伤")))
 SKILL_HEIGHT = 47
+# Shrink row contents around their column centers, keeping the header and row pitch unchanged.
+PLAYER_SCALE = .9
 
 
 def _skills(player):
@@ -94,16 +98,17 @@ class BattleUIGenerator:
         team = data["redRoles"] if p in (data.get("redRoles") or []) else data["blueRoles"]
         return self._percentages(p.get("battleStats") or {}, self._team_totals(team))
 
-    def _avatar(self, player, *, x, y, size):
+    def _avatar(self, player, *, x, y, size, scale=1):
         records = player.get("battleRecords") or {}
         hero = records.get("usedHero") or {}
+        size = round(size * scale)
         image = self._download_image(hero.get("heroIcon"), (size * ui.SCALE,) * 2)
         self.card.avatar(image, hero.get("heroName"), x, y, size)
         spell = self._download_image((records.get("skill") or {}).get("skillIcon"), (64, 64))
         if spell is not None:
             sx, sy = x + size * .37, y + size * .35
-            self.card.dot(sx, sy, 18, "white")
-            self.card.circle_image(spell, sx, sy, 31)
+            self.card.dot(sx, sy, 18 * scale, "white")
+            self.card.circle_image(spell, sx, sy, 31 * scale)
 
     def _draw_selected_skills(self, x, y, skills):
         for i, skill in enumerate(skills):
@@ -124,6 +129,8 @@ class BattleUIGenerator:
         # Keep slash positions fixed for ordinary values. Tighten for unusually large counters.
         if max(map(len, labels)) > 2:
             size, gap = (36, 8) if big else (26, 5)
+        if not big:
+            size, gap = size * PLAYER_SCALE, gap * PLAYER_SCALE
         offset = max(size * .8, len(labels[1]) * size * .29 + gap + size * .2)
         for sign in (-1, 1):
             self.card.text(x + sign * offset, y, "/", size - 3, "#91a2b6", 400, "c")
@@ -158,49 +165,56 @@ class BattleUIGenerator:
         values = self.values[id(self.me)]
         shares = self._calculate_team_percentages(data, head.get("roleId"))
         self._avatar(self.me, x=112, y=235, size=108)
-        name = self.me["basicInfo"].get("roleName") or head.get("roleName") or "未知玩家"
-        c.text(191, 210 if stats.get("mvp") else 235, name, 37, ui.INK, ui.NAME_WEIGHT, limit=223)
+        name = str(self.me["basicInfo"].get("roleName") or head.get("roleName") or "未知玩家")
+        name_size = 37 if c.font(37, ui.NAME_WEIGHT).getlength(name[:128]) <= 186 * ui.SCALE else 31
+        c.text(184, 210 if stats.get("mvp") else 235, name, name_size, ui.INK, ui.NAME_WEIGHT, limit=186)
         if stats.get("mvp"):
-            c.mvp(228, 263)
-        self._kda(548, 213, values, big=True)
+            c.mvp(220, 263)
+        kda_x, grade_x = 503, 686
+        self._kda(kda_x, 213, values, big=True)
+        c.text(kda_x, 268, "KDA", 26, ui.GREY, 480, "c")
+        c.text(grade_x, 213, self._grade_label(stats), 46, ui.INK, 650, "c", 124)
+        c.text(grade_x, 268, "评分", 26, ui.GREY, 480, "c")
         participation = ui.MISSING
         if score[0] and values["killCnt"] is not None and values["assistCnt"] is not None:
             ratio = (values["killCnt"] + values["assistCnt"]) / score[0]
             # Partial lineups may lack some team kills. Never present a rate over 100%.
             if 0 <= ratio <= 1:
                 participation = "100%" if round(ratio * 100, 1) == 100 else f"{ratio:.1%}"
-        for x, label, value in ((548, "KDA", ""), (761, "评分", self._grade_label(stats)),
-                                (921, "参团率", participation), (1081, "输出占比", self._percent_label(shares["damage"]))):
-            if value:
-                c.text(x, 213, value, 46, ui.INK, 650, "c", 155)
-            c.text(x, 268, label, 26, ui.GREY, 480, "c")
+        rates = (participation, self._percent_label(shares["damage"]), self._percent_label(shares["tanked"]))
+        for x, label, value in zip(SHARE_X, ("参团率", "输出占比", "承伤占比"), rates):
+            c.text(x, 213, value, 36, ui.INK, 650, "c", 122)
+            c.text(x, 268, label, 24, ui.GREY, 480, "c")
         self._draw_selected_skills(60, 309, _skills(self.me))
 
     def _draw_player_card(self, player, y):
         me = player is self.me
         c = self.card
-        self._avatar(player, x=101, y=y + ui.ROW / 2, size=84)
+        cy = y + ui.ROW / 2
+        scale = PLAYER_SCALE
+        self._avatar(player, x=101, y=cy, size=84, scale=scale)
         equips = (player.get("battleRecords") or {}).get("finalEquips") or []
-        c.text(164, y + (36 if equips else 61), player["basicInfo"].get("roleName") or "未知玩家",
-               30, ui.INK, ui.NAME_WEIGHT, limit=255)
+        c.text(164, cy - 25 * scale if equips else cy, player["basicInfo"].get("roleName") or "未知玩家",
+               30 * scale, ui.INK, ui.NAME_WEIGHT, limit=255)
+        equip_y = cy + 24 * scale
         for i, equip in enumerate(equips[:6]):
             x = 182 + i * 43
             art = self._download_image((equip or {}).get("equipIcon"), (72, 72))
             if art is not None:
-                c.circle_image(art, x, y + 85, 36)
+                c.circle_image(art, x, equip_y, 36 * scale)
             else:
-                c.dot(x, y + 85, 17, "#e3e9f1")
+                c.dot(x, equip_y, 17 * scale, "#e3e9f1")
         stats = player.get("battleStats") or {}
         values = self.values[id(player)]
-        cy = y + ui.ROW / 2
-        self._kda(535, cy, values)
-        for key, x, palette in zip(SHARES, (701, 826, 951), (ui.GOLD, ui.CORAL, ui.BLUE)):
+        self._kda(KDA_X, cy, values)
+        for key, x, palette in zip(SHARES, SHARE_X, (ui.GOLD, ui.CORAL, ui.BLUE)):
             c.metric(x, cy, self.ranges[key], values[key], self._percent_label(values[key]),
-                     palette, me=me, width=94, size=32)
+                     palette, me=me, width=94, size=32, scale=scale)
         color, _, _ = self.ranges["gradeGame"].colors(values["gradeGame"], ui.TEAL)
-        c.text(1091, cy - 14 if stats.get("mvp") else cy, self._grade_label(stats), 40, color, 650, "c", 124)
+        c.text(GRADE_X, cy - 14 * scale if stats.get("mvp") else cy, self._grade_label(stats),
+               40 * scale, color, 650, "c", 124)
         if stats.get("mvp"):
-            c.mvp(1091, cy + 26)
+            c.mvp(GRADE_X, cy + 26 * scale, scale=scale)
         self._draw_selected_skills(60, y + ui.ROW - 2, _skills(player))
 
     def render(self, data, *, gameseq=None):
