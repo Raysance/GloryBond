@@ -10,7 +10,9 @@ from glorybond import time as ztime
 async def online_reply():
     from glorybond.features.facade import online_process
 
-    result = await asyncio.to_thread(online_process)
+    result = await asyncio.to_thread(online_process, with_image=True)
+    if isinstance(result, dict):
+        return result
     if isinstance(result, tuple):
         text, error_report = result
     else:

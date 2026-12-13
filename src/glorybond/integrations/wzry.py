@@ -40,6 +40,17 @@ def wzry_battle_image_bytes(url, *, timeout=10):
     return download_battle_image(url, timeout=timeout)
 
 
+def wzry_role_icon_url(value):
+    """Keep role portraits on the public Tencent image hosts used by reports."""
+    if not isinstance(value, str) or len(value) > 2048:
+        return None
+    url = value.strip()
+    if re.fullmatch(r"https?://(?:[a-z0-9-]+\.)*(?:qq\.com|qpic\.cn|qlogo\.cn|gtimg\.cn|gtimg\.com)/\S+",
+                    url, re.ASCII | re.IGNORECASE):
+        return url
+    return None
+
+
 class WzryOfficialAPI:
     LOW_PRIORITY_PERIOD_SECONDS = 5
 

@@ -1,6 +1,60 @@
 """Steam Web API adapters."""
 
+import json
+import re
+
 from glorybond.integrations.proxy import clash_request
+
+
+_APP_ICON_ROOT = "https://shared.fastly.steamstatic.com/community_assets/images/apps/"
+_AVATAR_URL = re.compile(
+    r"https://(?:avatars\.(?:(?:akamai|fastly|cloudflare)\.)?steamstatic\.com/"
+    r"|(?:steamcdn-a\.akamaihd\.net|cdn\.(?:akamai|cloudflare)\.steamstatic\.com)"
+    r"/steamcommunity/public/images/avatars/[0-9a-f]{2}/)"
+    r"[0-9a-f]{40}(?:_full|_medium)?\.jpg"
+)
+
+
+def steam_app_assets(app_ids):
+    """Resolve public app metadata together, without a Steam key or player identifiers."""
+    ids = {int(value) for value in app_ids if re.fullmatch(r"[1-9][0-9]{0,9}", str(value))
+           and int(value) < 2**32}
+    if not ids:
+        return {}
+    payload = {"ids": [{"appid": app_id} for app_id in sorted(ids)[:40]],
+               "context": {"language": "schinese", "country_code": "CN"},
+               "data_request": {"include_assets": True}}
+    response = clash_request("GET", "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/",
+                             params={"input_json": json.dumps(payload, separators=(",", ":"))}, timeout=4)
+    response.raise_for_status()
+    assets = {}
+    for item in response.json().get("response", {}).get("store_items", []):
+        app_id = item.get("appid")
+        if type(app_id) is not int or app_id not in ids:
+            continue
+        digest = (item.get("assets") or {}).get("community_icon") or ""
+        icon = f"{_APP_ICON_ROOT}{app_id}/{digest}.jpg" if re.fullmatch(r"[0-9a-f]{40}", digest) else None
+        assets[str(app_id)] = {"name": item.get("name"), "icon": icon}
+    return assets
+
+
+def steam_avatar_url(player):
+    """Prefer the largest public portrait supplied by GetPlayerSummaries."""
+    for field in ("avatarfull", "avatarmedium", "avatar"):
+        url = player.get(field)
+        if isinstance(url, str) and _AVATAR_URL.fullmatch(url):
+            return url
+    return None
+
+
+def steam_image_bytes(url, *, timeout=4):
+    app_icon = url.startswith(_APP_ICON_ROOT) and re.fullmatch(
+        r"[1-9][0-9]{0,9}/[0-9a-f]{40}\.jpg", url[len(_APP_ICON_ROOT):])
+    if not app_icon and not _AVATAR_URL.fullmatch(url):
+        raise ValueError("Invalid Steam image")
+    response = clash_request("GET", url, timeout=min(timeout, 4), allow_redirects=False)
+    response.raise_for_status()
+    return response.content
 
 
 def steam_api_owned_games(api_key, steam_id):

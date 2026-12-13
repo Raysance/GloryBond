@@ -39,6 +39,8 @@ B站与 X 定时订阅的连续失败通知由 `apps/qq/interval_jobs.py` 管理
 
 QQ 已结束战局通过 `features/game/battle_detail.py` 和 `features/game/battle_power.py` 组织数据，分别交给 `rendering/gen_battle_res.py` 和 `rendering/gen_battle_power.py`。两图共享 `rendering/battle_cards.py` 的画布、头像、按列缩放和渐变。底蕴首评与历史记录都从评估快照绘图，复用 `storage/files.py` 的头像缓存，每次单独保存底蕴图供消息队列读取。最高战力英雄的名字、战力和地区称号取自同一次评估的营地英雄列表。出图时优先复用本局已有英雄头像，缺图时按英雄名匹配配置中的公共头像，加载失败则显示英雄名。读取旧快照时只还原已保存的上榜英雄，不补查当前战力。
 
+QQ `#在线` 沿用 `features/game/online_status.py` 的营地与 Steam 并发查询。文字与状态图共用分组，只有明确请求图片的入口加载头像和图标。营地按登记角色取 `roleIcon`，与日报复用 `integrations/wzry.py` 的头像地址检查。`integrations/steam.py` 从同一份玩家摘要中选取头像，按公开应用编号解析商店图标，`storage/files.py` 复用战局素材缓存，`rendering/gen_online_status.py` 使用共享画布绘制。分区图标使用腾讯发布的[王者荣耀](https://apps.apple.com/cn/app/id989673964)和 Valve 发布的 [Steam Mobile](https://apps.apple.com/us/app/steam-mobile/id495369748) 应用图标，分别保存为 `resources/bot/honor_of_kings.jpg` 和 `resources/bot/steam.jpg`，不在查询时下载。AI 的 `online_process` 仍返回原有文字和错误汇总。
+
 观战由 `apps/qq/handlers/live_watch.py` 调用共享营地适配层；SDK管理唯一的持续直播和最新帧，`features/game/watch_lineup.py` 只投影观战响应，通过 `rendering/gen_battle_power.py#render_lineup` 展示已有指标，账号标识只用于成员匹配。对局预言与赛后底蕴共用 `gen_battle_power.render`，使用不同标题与对局号显示规则。图片IO归 `storage/files.py`，阵容的会话/对局去重与实际回执归 `storage/watch_lineups.py`，统一沿 QQ 队列交付。
 
 观战后的结束战绩确认由 `apps/qq/handlers/watch_reports.py` 编排，`features/game/watch_report.py` 从已有详情路由投影精确对局参数并匹配历史行；`storage/watch_reports.py` 保存短期确认和跨重启任务；群确认按机器人和群共享，任一同群成员可回答，首个有效回答原子消费，私聊仍按本人会话隔离。任务保留原请求者和原目的地，`scheduler.py` 注册检查。单局生成复用个人战绩处理器，统一消息出口复用同一文字/图片组装。

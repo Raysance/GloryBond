@@ -1419,8 +1419,8 @@ class WebArtifacts:
 from glorybond.features.game import online_status as _online_status_business
 
 
-def online_process():
-    return _online_status_business.online_process()
+def online_process(*, with_image=False):
+    return _online_status_business.online_process(with_image=with_image)
 
 
 def player_status_process(realname):

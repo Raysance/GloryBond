@@ -1,5 +1,10 @@
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
+
+from PIL import Image
 
 from tools.debugger import import_project_module
 
@@ -10,6 +15,218 @@ ZFUNC = import_project_module("glorybond.features.facade")
 
 
 class OnlineStatusTests(unittest.TestCase):
+    def test_card_uses_fixed_columns_and_keeps_steam_titles_beside_their_icons(self):
+        from glorybond.rendering import gen_online_status as view
+        from glorybond.storage import files
+
+        icons = files.load_online_status_icons()
+        self.assertEqual(set(icons), {"honor_of_kings", "steam"})
+        photo = Image.new("RGB", (40, 40), "teal")
+        avatar = Image.new("RGB", (40, 40), "orange")
+        matches = [
+            {"mode": "排位赛", "duration": 12, "players": [
+                {"name": "玩家甲", "job": "王者", "hero": "英雄甲", "icon": "a", "avatar": "user"},
+                {"name": "玩家乙", "job": "星耀", "hero": "英雄乙", "icon": "missing"}]},
+            {"mode": "巅峰赛", "duration": 6, "players": [
+                {"name": "玩家丙", "job": "荣耀王者", "hero": "英雄丙", "icon": "c"}]},
+        ]
+        with (patch.object(view.ui.Card, "text", autospec=True) as text,
+              patch.object(view.ui.Card, "circle_image", autospec=True) as faces,
+              patch.object(view, "_app_icon", wraps=view._app_icon) as apps):
+            view.render(matches, [{"name": "玩家丁", "avatar": "user"}],
+                        [{"name": "Steam玩家", "game": "游戏名", "icon": "app", "avatar": "user"},
+                         {"name": "Steam空闲"}],
+                        {"a": photo, "c": photo, "app": photo, "user": avatar}, checked="12:00", platform_icons=icons)
+        positions = {c.args[3]: c.args[1:3] for c in text.call_args_list}
+        self.assertFalse({"英雄甲", "英雄乙", "英雄丙"} & positions.keys())
+        activity_x = positions["排位赛"][0]
+        name_x = positions["玩家甲"][0]
+        avatar_x, hero_x = [c.args[2] for c in faces.call_args_list[:2]]
+        self.assertLess(avatar_x, name_x)
+        self.assertLess(name_x, activity_x)
+        self.assertLess(activity_x + view.MATCH_WIDTH / 2, hero_x - 48)
+        self.assertLess(activity_x, positions["游戏名"][0])
+        for call in text.call_args_list:
+            if call.args[3] in ("排位赛", "12 分钟", "巅峰赛", "6 分钟"):
+                self.assertEqual(call.args[1], activity_x)
+                self.assertEqual(call.args[7], "c")
+        self.assertEqual({positions[k][0] for k in ("玩家乙", "玩家丙", "玩家丁", "星耀", "Steam玩家", "Steam空闲")},
+                         {name_x})
+        self.assertEqual([c.args[2] for c in faces.call_args_list if c.args[1] is avatar], [avatar_x] * 3)
+        self.assertEqual([c.args[2] for c in faces.call_args_list if c.args[1] is photo], [hero_x] * 2)
+        statuses = [c.args[1] for c in text.call_args_list if c.args[3] == "在线"]
+        self.assertEqual(len(statuses), 2)
+        self.assertEqual(statuses[0], statuses[1])
+        first_hero_y = faces.call_args_list[1].args[3]
+        second_hero_y = positions["—"][1]
+        self.assertEqual(positions["排位赛"][1], (positions["玩家甲"][1] + positions["玩家乙"][1]) / 2)
+        self.assertLess(positions["排位赛"][1], (first_hero_y + second_hero_y) / 2)
+        self.assertLess((first_hero_y + second_hero_y) / 2, positions["12 分钟"][1])
+        self.assertLess(positions["玩家乙"][1] - positions["玩家甲"][1], positions["玩家丙"][1] - positions["玩家乙"][1])
+        self.assertEqual(positions["6 分钟"][1], positions["荣耀王者"][1])
+        self.assertEqual([c.args[1] for c in apps.call_args_list], [icons["honor_of_kings"], icons["steam"], photo])
+        _, _, icon_left, icon_y, size = apps.call_args.args
+        self.assertEqual(icon_left + size / 2, hero_x)
+        self.assertEqual(icon_y, positions["游戏名"][1])
+        self.assertTrue(0 < icon_left - positions["游戏名"][0] < size / 2)
+
+    def test_each_active_match_has_one_solid_line_without_dots_and_idle_has_none(self):
+        from glorybond.rendering import gen_online_status as view
+
+        matches = [
+            {"mode": "排位赛", "duration": 12, "players": [{"name": name} for name in "甲乙丙"]},
+            {"mode": "排位赛", "duration": 12, "players": [{"name": name} for name in "丁戊"]},
+            {"mode": "巅峰赛", "duration": None, "players": [{"name": "己"}]},
+        ]
+        card = view.render(matches, [{"name": "庚"}], [], {}, checked="12:00", platform_icons={})
+        top = view.TOP + view.TITLE
+        x = view.GROUP_X
+        white = (255, 255, 255)
+        self.assertLess(view.MATCH_X + view.MATCH_WIDTH / 2, x)
+        self.assertLess(x, view.ICON_X - 48)
+        for start, count in ((0, 3), (3, 2), (5, 1)):
+            center = top + start * view.ROW + count * view.ROW // 2
+            half_span = (count - 1) * view.MATCH_ROW // 2
+            line = card.getpixel((x, center))
+            self.assertGreater(line[1] - line[0], 60)
+            for y in range(center - half_span - 26, center + half_span + 27):
+                self.assertEqual(card.getpixel((x, y)), line)
+            for direction in (-1, 1):
+                self.assertEqual(card.getpixel((x, center + direction * (half_span + 36))), white)
+        for offset in (3, 5, 6, 6.5):
+            self.assertEqual(card.getpixel((x, top + round(offset * view.ROW))), white)
+        for side in (x - 6, x + 6):
+            strip = card.crop((side, top + 8, side + 1, top + 7 * view.ROW))
+            self.assertTrue(all(low >= 250 for low, _ in strip.getextrema()))
+
+    def test_qq_card_groups_a_shared_game_and_uses_cached_icons_without_requerying_players(self):
+        from glorybond.config import settings
+        from glorybond.rendering import gen_online_status
+        from glorybond.storage import files
+
+        def camp(*, reqtype, userid, roleid):
+            if reqtype == "profile":
+                return {"roleList": [{"roleName": f"玩家{userid}", "shortRoleJobName": "星耀", "gameOnline": 1}]}
+            return {"isGaming": userid != 3, "gaming": {"battleId": "group", "heroId": 107,
+                                                        "duration": 8, "mapName": "排位赛"}}
+
+        def steam(key, steam_id):
+            return {"personaname": "朋友", "personastate": 1, "gameid": "11" if steam_id != "idle" else "",
+                    "gameextrainfo": "A Game With A Very Long Name That Wraps" if steam_id == "a" else ""}
+
+        blob = BytesIO()
+        Image.new("RGB", (50, 50), "teal").save(blob, format="PNG")
+        with (TemporaryDirectory() as tmp,
+              patch.object(files, "temp_path", tmp), patch.object(settings, "battle_image_cache_path", tmp),
+              patch.multiple(ONLINE_STATUS, userlist={"p": 1, "q": 2, "r": 3}, roleidlist={"p": 4, "q": 5, "r": 6},
+                             player_client_config={"enabled": False, "hero_avatar_url_template": "https://test/{hero_id}"},
+                             steam_userlist={"a": "a", "b": "b", "c": "idle"}),
+              patch.dict(ONLINE_STATUS.confs, {"Steam": {"api_key": "test"}}),
+              patch.object(ZFUNC, "wzry_get_official", side_effect=camp) as source,
+              patch.object(ZAPI, "steam_api_user_status", side_effect=steam) as presence,
+              patch.object(ZAPI, "steam_app_assets", return_value={"11": {"icon": "test-icon", "name": "游戏"}}) as apps,
+              patch.object(ZAPI, "steam_image_bytes", return_value=blob.getvalue()) as icon,
+              patch.object(ZAPI, "wzry_battle_image_bytes", return_value=blob.getvalue()) as hero,
+              patch.object(gen_online_status, "render", wraps=gen_online_status.render) as draw):
+            text, errors = ZFUNC.online_process()
+            apps.assert_not_called()
+            draw.assert_not_called()
+            source.reset_mock()
+            presence.reset_mock()
+            result = ZFUNC.online_process(with_image=True)
+            self.assertEqual((result["text"], result["error_report"]), (text, errors))
+            self.assertEqual((source.call_count, presence.call_count), (6, 3))
+            apps.assert_called_once_with({"11"})
+            matches, idle, steam_rows, images = draw.call_args.args
+            self.assertEqual([len(m["players"]) for m in matches], [2])
+            self.assertEqual([p["name"] for p in idle], ["玩家3"])
+            self.assertEqual(steam_rows[1]["game"], "游戏")
+            self.assertFalse(steam_rows[2]["game"])
+            self.assertEqual(set(images), {"https://test/107", "test-icon"})
+            with Image.open(result["image_path"]) as card:
+                self.assertEqual((card.format, card.width), ("PNG", 1200))
+            second = ZFUNC.online_process(with_image=True)
+            self.assertNotEqual(result["image_path"], second["image_path"])
+            self.assertTrue(Path(result["image_path"]).is_file())
+            icon.assert_called_once()
+            hero.assert_called_once()
+
+    def test_portraits_follow_the_registered_role_and_idle_steam_player(self):
+        from glorybond.config import settings
+        from glorybond.rendering import gen_online_status
+        from glorybond.storage import files
+
+        role_icon = "https://thirdqq.qlogo.cn/role/registered"
+        steam_icon = "https://avatars.steamstatic.com/" + "b" * 40 + "_full.jpg"
+        other = {"roleId": 73, "gameOnline": 1, "roleName": "其他区", "roleIcon": "https://qlogo.cn/other"}
+
+        def camp(*, reqtype, userid, roleid):
+            if reqtype == "profile":
+                return {"roleList": [other, {"roleId": str(roleid), "gameOnline": int(userid != 3),
+                                            "roleName": f"昵称{userid}", "roleIcon": role_icon}]}
+            if userid == 2:
+                raise TimeoutError("unavailable")
+            return {"isGaming": True, "gaming": {"heroId": 107, "battleId": "one", "duration": 5}}
+
+        blob = BytesIO()
+        Image.new("RGB", (50, 50), "orange").save(blob, format="PNG")
+        with (TemporaryDirectory() as tmp,
+              patch.object(files, "temp_path", tmp), patch.object(settings, "battle_image_cache_path", tmp),
+              patch.multiple(ONLINE_STATUS, userlist={"p": 1, "q": 2, "r": 3}, roleidlist={"p": 4, "q": 5, "r": 6},
+                             player_client_config={"enabled": False}, steam_userlist={"a": "a"}),
+              patch.dict(ONLINE_STATUS.confs, {"Steam": {"api_key": "test"}}),
+              patch.object(ZFUNC, "wzry_get_official", side_effect=camp) as source,
+              patch.object(ZAPI, "steam_api_user_status", return_value={
+                  "personaname": "朋友", "personastate": 1, "avatarfull": steam_icon}) as presence,
+              patch.object(ZAPI, "steam_app_assets") as apps,
+              patch.object(ZAPI, "steam_image_bytes", return_value=blob.getvalue()) as steam_download,
+              patch.object(ZAPI, "wzry_battle_image_bytes", return_value=blob.getvalue()) as role_download,
+              patch.object(gen_online_status, "render", wraps=gen_online_status.render) as draw):
+            text, errors = ZFUNC.online_process()
+            steam_download.assert_not_called()
+            role_download.assert_not_called()
+            source.reset_mock()
+            presence.reset_mock()
+            result = ZFUNC.online_process(with_image=True)
+            self.assertEqual((source.call_count, presence.call_count), (5, 1))
+            self.assertIn("在线 2 人", text)
+            self.assertIn("online.btlist", errors)
+            self.assertNotIn("其他区", text)
+            self.assertNotIn("https://", text + errors)
+            self.assertTrue(Path(result["image_path"]).exists())
+            matches, idle, steam, images = draw.call_args.args
+            self.assertEqual(matches[0]["players"][0]["avatar"], role_icon)
+            self.assertEqual(idle[0]["avatar"], role_icon)
+            self.assertEqual(steam[0]["avatar"], steam_icon)
+            self.assertEqual(set(images), {role_icon, steam_icon})
+            apps.assert_not_called()
+            steam_download.assert_called_once_with(steam_icon, timeout=8)
+            role_download.assert_called_once_with(role_icon, timeout=8)
+
+    def test_steam_only_missing_artwork_and_failed_render_preserve_the_status(self):
+        from glorybond.rendering import gen_online_status
+        from glorybond.storage import files
+        with (TemporaryDirectory() as tmp, patch.object(files, "temp_path", tmp),
+              patch.multiple(ONLINE_STATUS, userlist={}, steam_userlist={"a": "steam"}, player_client_config={}),
+              patch.dict(ONLINE_STATUS.confs, {"Steam": {"api_key": "test"}}),
+              patch.object(ZAPI, "steam_api_user_status", return_value={
+                  "personaname": "玩家", "personastate": 1, "gameid": "11", "gameextrainfo": "星露谷物语"}) as request,
+              patch.object(ZAPI, "steam_app_assets", side_effect=TimeoutError),
+              self.assertLogs(level="WARNING")):
+            result = ZFUNC.online_process(with_image=True)
+            self.assertTrue(Path(result["image_path"]).is_file())
+            with patch.object(gen_online_status, "render", side_effect=OSError):
+                fallback = ZFUNC.online_process(with_image=True)
+            self.assertIsNone(fallback["image_path"])
+            self.assertIn("星露谷物语", fallback["text"])
+            self.assertEqual(request.call_count, 2)
+            request.return_value = {}
+            self.assertTrue(Path(ZFUNC.online_process(with_image=True)["image_path"]).is_file())
+            request.side_effect = TimeoutError
+            failed = ZFUNC.online_process(with_image=True)
+            self.assertIsNone(failed["image_path"])
+            self.assertIn("查询暂时失败", failed["text"])
+
     def test_partial_failures_keep_available_game_and_steam_results(self):
         originals = {
             "userlist": ONLINE_STATUS.userlist,

@@ -534,9 +534,11 @@ async def f_atall(bot,event):
 @_showonline.handle()
 async def f_showonline(bot,event):
     from glorybond.apps.qq.handlers.player_reports import online_reply
+    from glorybond.storage.files import existing_absolute_path
     try:
         result = await online_reply()
-        add_msg(result["text"], event=event)
+        path = existing_absolute_path(result.get("image_path"))
+        add_msg(MessageSegment.image(f"file://{path}") if path else result["text"], event=event)
         if result["error_report"]:
             report_error_text(result["error_report"], operation="战报数据采集", event=event, partial=True)
     except Exception as error:

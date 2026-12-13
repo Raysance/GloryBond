@@ -1,7 +1,6 @@
 """Daily report values and avatar preparation shared by query and scheduled delivery."""
 
 from concurrent.futures import ThreadPoolExecutor
-from urllib.parse import urlsplit
 
 from glorybond.storage import files as zfile
 from glorybond import time as ztime
@@ -79,14 +78,10 @@ def build_daily_report(players, player_names, activity, *, report_date, now, fai
 
 
 def _avatar(url):
-    # The saved role icon is public media; no account credentials or profile refresh.
-    parts = urlsplit(str(url or ''))
-    if parts.scheme not in {'http', 'https'} or parts.username or parts.password or not parts.hostname:
-        return None
-    host = parts.hostname.lower()
-    if not any(host == suffix or host.endswith('.' + suffix) for suffix in ('qq.com', 'qpic.cn', 'qlogo.cn', 'gtimg.cn', 'gtimg.com')):
-        return None
-    return zfile.load_battle_report_image(url, max_cache_age=7 * 86400)
+    from glorybond.integrations.api import wzry_role_icon_url
+
+    url = wzry_role_icon_url(url)
+    return zfile.load_battle_report_image(url, max_cache_age=7 * 86400) if url else None
 
 
 def render_daily_report_file(report):

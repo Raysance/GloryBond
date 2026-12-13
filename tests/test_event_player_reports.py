@@ -42,16 +42,23 @@ class PlayerReportEventTests(unittest.IsolatedAsyncioTestCase):
         ZFUNC.view_process = self.originals["view"]
 
     async def test_online_normalizes_legacy_text_and_tuple_results(self):
-        ZFUNC.online_process = lambda: "在线正文"
+        ZFUNC.online_process = lambda **kwargs: "在线正文"
         self.assertEqual(
             await REPORTS.online_reply(),
             {"text": "在线正文", "error_report": ""},
         )
-        ZFUNC.online_process = lambda: ("在线正文", "错误汇总")
+        ZFUNC.online_process = lambda **kwargs: ("在线正文", "错误汇总")
         self.assertEqual(
             await REPORTS.online_reply(),
             {"text": "在线正文", "error_report": "错误汇总"},
         )
+
+    async def test_online_requests_a_single_image_with_text_as_fallback(self):
+        result = {"text": "在线正文", "image_path": "/tmp/online.png", "error_report": "错误汇总"}
+        calls = []
+        ZFUNC.online_process = lambda **kwargs: calls.append(kwargs) or result
+        self.assertEqual(await REPORTS.online_reply(), result)
+        self.assertEqual(calls, [{"with_image": True}])
 
     async def test_ranking_returns_image_without_greeting(self):
         calls = []

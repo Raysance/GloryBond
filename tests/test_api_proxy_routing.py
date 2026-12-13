@@ -1,3 +1,4 @@
+import json
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -85,11 +86,58 @@ class ClashProxyRoutingTests(unittest.TestCase):
         for call in self.calls:
             self.assert_clash_call(call)
 
+    def test_steam_avatars_use_the_best_available_public_image_and_never_follow_redirects(self):
+        digest = "a" * 40
+        full = f"https://avatars.fastly.steamstatic.com/{digest}_full.jpg"
+        medium = f"https://steamcdn-a.akamaihd.net/steamcommunity/public/images/avatars/aa/{digest}_medium.jpg"
+        small = f"https://avatars.steamstatic.com/{digest}.jpg"
+        player = {"avatar": small, "avatarmedium": medium, "avatarfull": full}
+        for field in ("avatarfull", "avatarmedium", "avatar"):
+            url = STEAM.steam_avatar_url(player)
+            self.assertEqual(url, player.pop(field))
+            response = FakeResponse({})
+            response.content = b"image"
+            self.responses.append(response)
+            self.assertEqual(STEAM.steam_image_bytes(url), b"image")
+            self.assert_clash_call(self.calls[-1])
+            self.assertFalse(self.calls[-1]["kwargs"]["allow_redirects"])
+        for url in (full + "?key=secret", full.replace(".com/", ".com@localhost/"),
+                    full.replace(".com/", ".com.invalid/"), full.replace(digest, "not-a-hash")):
+            self.assertIsNone(STEAM.steam_avatar_url({"avatarfull": url}))
+            with self.assertRaises(ValueError):
+                STEAM.steam_image_bytes(url)
+        self.assertEqual(len(self.calls), 3)
+
     def test_steam_daily_library_uses_same_explicit_proxy(self):
         self.responses.append(FakeResponse({"response": {"game_count": 0}}))
         self.assertEqual(STEAM.steam_api_owned_games("key", "steam-1"), {})
         self.assert_clash_call(self.calls[0])
         self.assertEqual(self.calls[0]["kwargs"]["params"]["include_played_free_games"], 1)
+
+    def test_steam_app_icons_use_only_public_app_ids_and_the_fixed_cdn(self):
+        digest = "a" * 40
+        self.responses.append(FakeResponse({"response": {"store_items": [
+            {"appid": 11, "name": "Game", "assets": {"community_icon": digest}},
+            {"appid": 12, "name": "No icon", "assets": {"community_icon": "../bad"}},
+            {"appid": 13, "name": "Other", "assets": {"community_icon": digest}},
+        ]}}))
+        icon = FakeResponse({})
+        icon.content = b"pixels"
+        self.responses.append(icon)
+        self.assertEqual(STEAM.steam_app_assets(["0", "76561198000000000", "../1"]), {})
+        assets = STEAM.steam_app_assets(["12", "11", "11", "invalid"])
+        self.assertEqual(set(assets), {"11", "12"})
+        self.assertIsNone(assets["12"]["icon"])
+        params = self.calls[0]["kwargs"]["params"]
+        self.assertEqual(set(params), {"input_json"})
+        self.assertEqual(json.loads(params["input_json"])["ids"], [{"appid": 11}, {"appid": 12}])
+        self.assertEqual(STEAM.steam_image_bytes(assets["11"]["icon"]), b"pixels")
+        self.assertFalse(self.calls[1]["kwargs"]["allow_redirects"])
+        with self.assertRaises(ValueError):
+            STEAM.steam_image_bytes("https://other.invalid/image.jpg")
+        self.assertEqual(len(self.calls), 2)
+        for call in self.calls:
+            self.assert_clash_call(call)
 
     def test_apimart_submit_and_poll_use_clash(self):
         self.responses.extend([

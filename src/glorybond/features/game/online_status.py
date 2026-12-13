@@ -1,6 +1,7 @@
 """Concurrent Honor of Kings and Steam online-status aggregation."""
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import logging
+from concurrent.futures import ThreadPoolExecutor
 
 from glorybond.config.settings import confs, player_client_config, roleidlist, steam_userlist, userlist
 from glorybond.time import current_epoch_seconds, epoch_to_text
@@ -10,6 +11,13 @@ def _zfunc_call(name, *args, **kwargs):
     from glorybond.features import facade as zfunc
 
     return getattr(zfunc, name)(*args, **kwargs)
+
+
+def _registered_role(roles, roleid):
+    if isinstance(roles, list):
+        return next((item for item in roles if isinstance(item, dict)
+                     and str(item.get("roleId")) == str(roleid)), None)
+    return None
 
 
 def player_status_process(realname):
@@ -22,10 +30,7 @@ def player_status_process(realname):
     profile = _zfunc_call("wzry_get_official", reqtype="profile", userid=userid, roleid=roleid)
     if not isinstance(profile, dict):
         raise ValueError("营地个人资料格式异常")
-    roles = profile.get("roleList")
-    role = next((item for item in roles
-                 if isinstance(item, dict) and str(item.get("roleId")) == str(roleid)), None) \
-        if isinstance(roles, list) else None
+    role = _registered_role(profile.get("roleList"), roleid)
     state_value = role.get("gameOnline") if role is not None else None
     state = {0: "offline", 1: "online", 2: "playing"}.get(state_value, "unknown") \
         if type(state_value) is int else "unknown"
@@ -112,6 +117,7 @@ def _client_online_report():
 
     if not seen:
         return {"online_cnt": 0, "text": ""}
+    matches = []
     message = f"在线 {len(seen)} 人\n─────────────\n"
     for players in games.values():
         first = players[0]
@@ -121,6 +127,9 @@ def _client_online_report():
         header = ["🎮", mode, *(common_party or ())]
         message += " ".join(value for value in header if value)
         elapsed = [p["elapsed"] for p in players if type(p["elapsed"]) is int and p["elapsed"] >= 0]
+        matches.append({"mode": " ".join(header[1:]).strip(), "duration": max(elapsed) // 60 if elapsed else None,
+                        "players": [dict(p, job="" if common_party else f"{p['party']} {p['size']}".strip())
+                                    for p in players]})
         if elapsed:
             message += "  " + elapsed_minutes_text(max(elapsed))
         message += "\n"
@@ -140,11 +149,50 @@ def _client_online_report():
             message += f"💤 {player['name']}\n"
         for player in online_only:
             message += f"🟢 {player['name']}  在线\n"
-    return {"online_cnt": len(seen), "text": message.rstrip("\n")}
+    waiting = [dict(name=p["name"], job=f"{p['mode']} {p['size']}".strip(), status="组队中") for p in teams]
+    return {"online_cnt": len(seen), "text": message.rstrip("\n"), "matches": matches,
+            "idle": waiting + [{"name": p["name"]} for p in idle + online_only]}
 
 
-def online_process(*, use_client=None):
-    from glorybond.integrations.api import steam_api_user_status
+def _online_image(matches, idle, steam, *, friends_only, partial):
+    """Resolve only the public artwork needed by this QQ reply."""
+    from glorybond.config.settings import HeroList
+    from glorybond.integrations import api
+    from glorybond.rendering.gen_online_status import render
+    from glorybond.storage import files
+
+    checked = epoch_to_text(current_epoch_seconds(), "%m月%d日  %H:%M", "Asia/Shanghai")
+    template = player_client_config.get("hero_avatar_url_template")
+    hero_ids = {name: key for key, name in HeroList.items()} if friends_only else {}
+    portraits = [p.get("avatar") for p in idle]
+    for match in matches:
+        for player in match["players"]:
+            portraits.append(player.get("avatar"))
+            hero_id = str(player.get("hero_id") or hero_ids.get(player.get("hero")) or "")
+            if template and hero_id.isascii() and hero_id.isdigit() and hero_id != "0":
+                player["icon"] = template.format(hero_id=hero_id)
+                portraits.append(player["icon"])
+    images = files.load_battle_report_images(portraits)
+    app_ids = {row["appid"] for row in steam if row["appid"]}
+    if app_ids:
+        try:
+            apps = api.steam_app_assets(app_ids)
+        except Exception as exc:
+            logging.warning("ONLINE_STEAM_ASSETS_FAILED: %s", type(exc).__name__)
+            apps = {}
+        for row in steam:
+            app = apps.get(row["appid"], {})
+            row["icon"] = app.get("icon")
+            row["game"] = row["game"] or app.get("name")
+    steam_images = (row.get(key) for row in steam for key in ("avatar", "icon"))
+    images.update(files.load_battle_report_images(steam_images, download=api.steam_image_bytes))
+    image = render(matches, idle, steam, images, platform_icons=files.load_online_status_icons(),
+                   checked=checked, friends_only=friends_only, partial=partial)
+    return files.save_online_status_image(image)
+
+
+def online_process(*, use_client=None, with_image=False):
+    from glorybond.integrations.api import steam_api_user_status, steam_avatar_url, wzry_role_icon_url
 
     enabled = bool(player_client_config.get("enabled", False))
     use_client = enabled if use_client is None else bool(use_client and enabled)
@@ -152,105 +200,42 @@ def online_process(*, use_client=None):
     def process_user(realname):
         userid = userlist[realname]
         roleid = roleidlist[realname]
-        errors = []
+        params = {"reqtype": "profile", "userid": userid, "roleid": roleid}
         try:
-            profile = _zfunc_call(
-                "wzry_get_official",
-                reqtype="profile",
-                userid=userid,
-                roleid=roleid,
-            )
+            profile = _zfunc_call("wzry_get_official", **params)
+            roles = profile["roleList"]
+            role = _registered_role(roles, roleid)
+            # Some single-role replies omit the ID. Never borrow a different role's identity.
+            if (role is None and isinstance(roles, list) and len(roles) == 1
+                    and isinstance(roles[0], dict) and "roleId" not in roles[0]):
+                role = roles[0]
+            if role is None or not role["gameOnline"]:
+                return None, None, []
+            player = {"name": role["roleName"], "job": role.get("shortRoleJobName", "")}
+            if with_image:
+                player["avatar"] = wzry_role_icon_url(role.get("roleIcon"))
         except Exception as error:
-            errors.append(
-                _zfunc_call(
-                    "_build_traversal_error",
-                    "online.profile",
-                    realname,
-                    {"reqtype": "profile", "userid": userid, "roleid": roleid},
-                    error,
-                )
-            )
-            return {
-                "online_cnt": 0,
-                "battle_info": None,
-                "nickname": "",
-                "errors": errors,
-            }
+            return None, None, [_zfunc_call("_build_traversal_error", "online.profile", realname, params, error)]
 
-        online_count = 0
-        battle_info = None
-        nickname = ""
-        for role_info in profile["roleList"]:
-            if not role_info["gameOnline"]:
-                continue
-            if not nickname:
-                nickname = role_info["roleName"]
-            online_count += 1
-            params = {
-                "reqtype": "btlist",
-                "userid": userid,
-                "roleid": roleid,
-                "roleName": role_info.get("roleName"),
-                "shortRoleJobName": role_info.get("shortRoleJobName"),
-            }
-            try:
-                battle_list = _zfunc_call(
-                    "wzry_get_official",
-                    reqtype="btlist",
-                    userid=userid,
-                    roleid=roleid,
-                )
-            except Exception as error:
-                errors.append(
-                    _zfunc_call(
-                        "_build_traversal_error",
-                        "online.btlist",
-                        realname,
-                        params,
-                        error,
-                    )
-                )
-                if not battle_info:
-                    battle_info = {
-                        "battleId": None,
-                        "job": role_info.get("shortRoleJobName", ""),
-                        "mapName": None,
-                        "heroName": None,
-                        "duration": None,
-                    }
-                continue
-
-            if battle_list["isGaming"]:
-                battle_info = {
-                    "battleId": battle_list["gaming"].get("battleId", ""),
-                    "job": role_info["shortRoleJobName"],
-                    "mapName": battle_list["gaming"]["mapName"],
-                    "heroName": _zfunc_call(
-                        "safe_hero_name",
-                        battle_list["gaming"].get("heroId"),
-                    ),
-                    "duration": battle_list["gaming"]["duration"],
-                }
-            else:
-                battle_info = {
-                    "battleId": None,
-                    "job": role_info["shortRoleJobName"],
-                    "mapName": None,
-                    "heroName": None,
-                    "duration": None,
-                }
-        return {
-            "online_cnt": online_count,
-            "battle_info": battle_info,
-            "nickname": nickname,
-            "errors": errors,
-        }
+        params["reqtype"] = "btlist"
+        try:
+            battle_list = _zfunc_call("wzry_get_official", **params)
+            if not battle_list["isGaming"]:
+                return player, None, []
+            game = battle_list["gaming"]
+            player["hero_id"] = game.get("heroId")
+            player["hero"] = _zfunc_call("safe_hero_name", player["hero_id"])
+            return player, game, []
+        except Exception as error:
+            params.update(roleName=player["name"], shortRoleJobName=player["job"])
+            return player, None, [_zfunc_call("_build_traversal_error", "online.btlist", realname, params, error)]
 
     def process_steam_user(steam_id):
         return steam_api_user_status(confs["Steam"]["api_key"], steam_id)
 
     total_online_count = 0
     battle_groups = {}
+    matches = []
     idle_users = []
     steam_online_users = []
     traversal_errors = []
@@ -267,13 +252,15 @@ def online_process(*, use_client=None):
                 realname,
             )
 
-        for future in as_completed(future_to_user):
-            request_type, realname = future_to_user[future]
+        # All lookups are already running. Keep the configured order within a group.
+        for future, (request_type, realname) in future_to_user.items():
             if request_type == "client":
                 try:
                     result = future.result()
                     total_online_count = result["online_cnt"]
                     client_message = result["text"]
+                    matches = result.get("matches", [])
+                    idle_users = result.get("idle", [])
                 except Exception as error:
                     from glorybond.integrations.api import player_client_error_info
 
@@ -297,33 +284,35 @@ def online_process(*, use_client=None):
                         )
                     )
                     continue
-                traversal_errors.extend(result.get("errors", []))
-                if not result or result["online_cnt"] <= 0:
+                player, game, errors = result
+                traversal_errors.extend(errors)
+                if player is None:
                     continue
-                total_online_count += result["online_cnt"]
-                battle_info = result["battle_info"]
-                if battle_info and battle_info["battleId"]:
-                    battle_id = battle_info["battleId"]
-                    battle_groups.setdefault(battle_id, []).append(
-                        {"name": result["nickname"], "info": battle_info}
-                    )
-                elif battle_info:
-                    idle_users.append(
-                        {"name": result["nickname"], "job": battle_info["job"]}
-                    )
+                total_online_count += 1
+                if game is not None:
+                    key = game.get("battleId") or ("unknown", realname)
+                    group = battle_groups.setdefault(key, {
+                        "mode": game.get("mapName") or "游戏中", "duration": game.get("duration"), "players": []})
+                    group["players"].append(player)
+                else:
+                    idle_users.append(player)
             elif request_type == "steam":
                 steam_id = steam_userlist.get(realname)
                 try:
                     result = future.result()
                     if result:
                         state = result.get("personastate", 0)
-                        game = result.get("gameextrainfo", "")
-                        if state > 0 or game:
+                        game = str(result.get("gameextrainfo") or "").strip()
+                        appid = str(result.get("gameid") or "")
+                        if not (appid.isascii() and appid.isdigit() and len(appid) <= 10 and 0 < int(appid) < 2**32):
+                            appid = ""
+                        if state > 0 or game or appid:
                             steam_online_users.append(
                                 {
                                     "name": result.get("personaname", realname),
+                                    "avatar": steam_avatar_url(result) if with_image else None,
                                     "game": game,
-                                    "state": state,
+                                    "appid": appid,
                                 }
                             )
                 except Exception as error:
@@ -343,15 +332,12 @@ def online_process(*, use_client=None):
             message += client_message
         elif total_online_count:
             message += f"在线 {total_online_count} 人\n─────────────\n"
-            for players in battle_groups.values():
-                map_name = players[0]["info"]["mapName"]
-                duration = players[0]["info"]["duration"]
-                message += f"🎮 {map_name}  {duration}min\n"
-                for player in players:
-                    info = player["info"]
-                    message += (
-                        f"   • {player['name']} {info['job']}  {info['heroName']}\n"
-                    )
+            matches = list(battle_groups.values())
+            for match in matches:
+                duration = match["duration"]
+                message += f"🎮 {match['mode']}" + (f"  {duration}min" if duration is not None else "") + "\n"
+                for player in match["players"]:
+                    message += f"   • {player['name']} {player['job']}  {player['hero']}\n"
                 message += "\n"
             if idle_users:
                 if battle_groups:
@@ -365,11 +351,13 @@ def online_process(*, use_client=None):
             for user in steam_online_users:
                 if user.get("game"):
                     message += f"🎮 {user['name']}  {user['game']}\n"
+                elif user["appid"]:
+                    message += f"🎮 {user['name']}  游戏中\n"
                 else:
                     message += f"💤 {user['name']}  在线\n"
         message = message.rstrip("\n")
     else:
-        message = "在线查询暂时失败" if client_failed else "🐟🐟无人在线"
+        message = "在线查询暂时失败" if client_failed or traversal_errors else "🐟🐟无人在线"
 
     if use_client:
         message += "\n\n只跟踪王者好友"
@@ -379,4 +367,13 @@ def online_process(*, use_client=None):
         "在线遍历",
         traversal_errors,
     )
-    return message, error_report
+    if not with_image:
+        return message, error_report
+    image_path = None
+    if matches or idle_users or steam_online_users or not traversal_errors:
+        try:
+            image_path = _online_image(matches, idle_users, steam_online_users, friends_only=use_client,
+                                       partial=bool(traversal_errors))
+        except Exception as exc:
+            logging.warning("ONLINE_IMAGE_FAILED: %s", type(exc).__name__)
+    return {"text": message, "image_path": image_path, "error_report": error_report}

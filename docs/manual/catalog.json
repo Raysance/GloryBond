@@ -1186,7 +1186,7 @@
       "id": "games_3",
       "title": "在线状态",
       "parent": "games",
-      "summary": "#在线通过营地查询登记玩家的游戏状态，Steam仍正常查询，官方客户端保持停用。QQ AI 可按需查询指定登记玩家的当前状态及上次离线时间，只读取一次营地个人资料并按roleId匹配角色；时间按北京时间展示，缺失保持未知。上次离线不是上次登录，也不代表当前离线或多久没上线，不以最近对局时间补齐。本地聊天网页暂未接入该业务函数。",
+      "summary": "#在线返回王者与 Steam 在线状态图。两区左侧对齐玩家头像和昵称。王者居中显示比赛模式和时长，右侧显示英雄头像，每场对局用绿色竖线标记，单人用短线，同局多人共用一条长线。Steam 右侧并排显示应用名称与图标。王者沿用营地查询，官方客户端保持停用。QQ AI 可按需查询指定登记玩家的当前状态及上次离线时间，只读取一次营地个人资料并按roleId匹配角色；时间按北京时间展示，缺失保持未知。上次离线不是上次登录，也不代表当前离线或多久没上线，不以最近对局时间补齐。本地聊天网页暂未接入该业务函数。",
       "keywords": [
         "在线状态",
         "营地",
@@ -1210,6 +1210,10 @@
         {
           "path": "src/glorybond/features/game/online_status.py",
           "symbol": "online_process"
+        },
+        {
+          "path": "src/glorybond/rendering/gen_online_status.py",
+          "symbol": "render"
         },
         {
           "path": "src/glorybond/features/game/online_status.py",

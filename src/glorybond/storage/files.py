@@ -1106,7 +1106,7 @@ def player_client_battle_assets():
             "skills": skills}
 
 
-def load_battle_report_image(url, *, max_cache_age=None, download_timeout=None):
+def load_battle_report_image(url, *, max_cache_age=None, download_timeout=None, download=None):
     """Reuse original decoded assets across sizes; persist public thumbnails through IO."""
     import hashlib
     from PIL import Image
@@ -1137,7 +1137,7 @@ def load_battle_report_image(url, *, max_cache_age=None, download_timeout=None):
             pass
     try:
         options = {"timeout": download_timeout} if download_timeout is not None else {}
-        content = wzry_battle_image_bytes(url, **options)
+        content = (download or wzry_battle_image_bytes)(url, **options)
         image = pil_image_from_bytes(content, max_pixels=8_000_000).convert("RGBA")
     except Exception:
         if cached_image is not None:
@@ -1197,7 +1197,7 @@ def load_watch_lineup_images(data):
     return load_battle_report_images(player.get(key) for key in ("hero_icon", "role_icon") for player in players)
 
 
-def load_battle_report_images(sources):
+def load_battle_report_images(sources, *, download=None):
     """Resolve a bounded set of public report icons, tolerating individual failures."""
     from concurrent.futures import ThreadPoolExecutor, wait
 
@@ -1206,7 +1206,8 @@ def load_battle_report_images(sources):
     if not urls:
         return images
     pool = ThreadPoolExecutor(max_workers=min(40, len(urls)), thread_name_prefix="battle-artwork")
-    futures = {pool.submit(load_battle_report_image, url, max_cache_age=604800, download_timeout=8): url
+    futures = {pool.submit(load_battle_report_image, url, max_cache_age=604800, download_timeout=8,
+                           download=download): url
                for url in urls[:40]}
     try:
         done, _ = wait(futures, timeout=12)
@@ -1225,6 +1226,27 @@ def save_battle_power_image(image):
     import uuid
 
     path = os.path.join(temp_path, "temp_files", f"battle_power_{uuid.uuid4().hex}.png")
+    return save_pil_image(image, path, format="PNG")
+
+
+def load_online_status_icons():
+    """Load the two bundled App Store icons without contacting either platform."""
+    from PIL import Image
+
+    icons = {}
+    for name in ("honor_of_kings", "steam"):
+        try:
+            with Image.open(os.path.join(project_root, "resources", "bot", name + ".jpg")) as image:
+                icons[name] = image.convert("RGB")
+        except OSError:
+            continue
+    return icons
+
+
+def save_online_status_image(image):
+    import uuid
+
+    path = os.path.join(temp_path, "temp_files", f"online_{uuid.uuid4().hex}.png")
     return save_pil_image(image, path, format="PNG")
 
 
