@@ -1357,6 +1357,7 @@ async def submit_user_info(request: Request, changes: list = Body(...), AdminKey
         raise HTTPException(status_code=500, detail=str(e))
 
 # Account login operations remain behind the existing administrator cookie.
+from glorybond.accounts import ACCOUNT_NAMES, CAMP_PROVIDERS
 from glorybond.apps.web.account_sessions import bridge as account_login_bridge, HEADERS as ACCOUNT_HEADERS
 
 
@@ -1372,7 +1373,7 @@ async def account_sessions_page(request: Request, AdminKey: str = Cookie(None)):
         return RedirectResponse("/admin/login", status_code=303, headers=ACCOUNT_HEADERS)
     from glorybond.apps.web.chat_trace import _render
     return _render(templates, "AdminPages/AccountSessions.html",
-                   {"request": request, "csrf": _account_csrf()}, headers=ACCOUNT_HEADERS)
+                   {"request": request, "csrf": _account_csrf(), "providers": ACCOUNT_NAMES}, headers=ACCOUNT_HEADERS)
 
 
 @app.get("/admin/funcs/account-sessions/state")
@@ -1397,11 +1398,11 @@ async def account_sessions_action(request: Request, AdminKey: str = Cookie(None)
         payload = json.loads(raw)
         if not isinstance(payload, dict) or set(payload) - {"provider", "action", "challenge_id", "role_choice"}:
             raise ValueError()
-        if payload.get("provider") not in {"camp", "official", "napcat"} or payload.get("action") not in {"check", "start", "poll", "select_role"}:
+        if payload.get("provider") not in ACCOUNT_NAMES or payload.get("action") not in {"check", "start", "poll", "select_role"}:
             raise ValueError()
         if payload["action"] == "select_role":
             choice = payload.get("role_choice")
-            if payload["provider"] != "camp" or type(choice) is not int or not 0 <= choice < 100:
+            if payload["provider"] not in CAMP_PROVIDERS or type(choice) is not int or not 0 <= choice < 100:
                 raise ValueError()
         elif "role_choice" in payload:
             raise ValueError()

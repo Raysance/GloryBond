@@ -28,13 +28,20 @@ def status(authenticated=None, message="暂时无法确认，请稍后检查"):
     return {"authenticated": authenticated, "message": message}
 
 
+class SameCampAccount(RuntimeError):
+    pass
+
+
 class Camp:
-    def __init__(self, state_file, directory):
+    def __init__(self, state_file, directory, *, other_path=None):
         self.path = state_file
+        self.other_path = other_path
         self.pending_roles = None
         self.client = CampClient(state_file=self.path, timeout=15, trust_env=False)
 
     def check(self):
+        if not self.client.login_status(remote=False)["has_session"]:
+            return status(False, "尚未登录营地，请扫码")
         result = self.client.login_status()
         value = result["authenticated"]
         return status(value, {True: "营地登录有效", False: "营地登录已失效，请扫码", None: "营地状态暂时无法确认"}[value])
@@ -61,7 +68,13 @@ class Camp:
         return "authenticated", None
 
     def commit(self):
-        self.client.save_session(self.path, expected_revision=self.expected_revision)
+        with store.camp_publish_lock(self.path.parent):
+            if self.other_path is not None and (
+                self.path.resolve() == self.other_path.resolve()
+                or self.client.same_account_as(self.other_path) is True
+            ):
+                raise SameCampAccount()
+            self.client.save_session(self.path, expected_revision=self.expected_revision)
 
     def select_role(self, choice):
         if self.pending_roles is None or not 0 <= choice < len(self.pending_roles):

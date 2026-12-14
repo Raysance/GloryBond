@@ -1,8 +1,9 @@
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PIL import Image
 
@@ -15,6 +16,10 @@ ZFUNC = import_project_module("glorybond.features.facade")
 
 
 class OnlineStatusTests(unittest.TestCase):
+    def setUp(self):
+        root = self.enterContext(TemporaryDirectory())
+        self.enterContext(patch.object(ONLINE_STATUS, "data_root", root))
+
     def test_card_uses_fixed_columns_and_keeps_steam_titles_beside_their_icons(self):
         from glorybond.rendering import gen_online_status as view
         from glorybond.storage import files
@@ -106,7 +111,7 @@ class OnlineStatusTests(unittest.TestCase):
 
         def camp(*, reqtype, userid, roleid):
             if reqtype == "profile":
-                return {"roleList": [{"roleName": f"玩家{userid}", "shortRoleJobName": "星耀", "gameOnline": 1}]}
+                return {"roleList": [{"roleName": f"玩家{userid}", "shortRoleJobName": "星耀", "gameOnline": 1 if userid == 3 else 2}]}
             return {"isGaming": userid != 3, "gaming": {"battleId": "group", "heroId": 107,
                                                         "duration": 8, "mapName": "排位赛"}}
 
@@ -135,7 +140,7 @@ class OnlineStatusTests(unittest.TestCase):
             presence.reset_mock()
             result = ZFUNC.online_process(with_image=True)
             self.assertEqual((result["text"], result["error_report"]), (text, errors))
-            self.assertEqual((source.call_count, presence.call_count), (6, 3))
+            self.assertEqual((source.call_count, presence.call_count), (5, 3))
             apps.assert_called_once_with({"11"})
             matches, idle, steam_rows, images = draw.call_args.args
             self.assertEqual([len(m["players"]) for m in matches], [2])
@@ -162,7 +167,7 @@ class OnlineStatusTests(unittest.TestCase):
 
         def camp(*, reqtype, userid, roleid):
             if reqtype == "profile":
-                return {"roleList": [other, {"roleId": str(roleid), "gameOnline": int(userid != 3),
+                return {"roleList": [other, {"roleId": str(roleid), "gameOnline": 2 if userid != 3 else 0,
                                             "roleName": f"昵称{userid}", "roleIcon": role_icon}]}
             if userid == 2:
                 raise TimeoutError("unavailable")
@@ -249,7 +254,7 @@ class OnlineStatusTests(unittest.TestCase):
                 return {
                     "roleList": [
                         {
-                            "gameOnline": True,
+                            "gameOnline": 2,
                             "roleName": "游戏昵称",
                             "shortRoleJobName": "王者",
                         }
@@ -313,6 +318,135 @@ class OnlineStatusTests(unittest.TestCase):
 
         self.assertEqual(message, "🐟🐟无人在线\n\n只跟踪王者好友")
         self.assertEqual(error_report, "")
+
+
+class OnlineSecondaryTests(unittest.TestCase):
+    def setUp(self):
+        root = self.enterContext(TemporaryDirectory())
+        self.enterContext(patch.multiple(ONLINE_STATUS, data_root=root, userlist={"a": 1}, roleidlist={"a": 11},
+                                         steam_userlist={}, player_client_config={"enabled": False}))
+        self.path = ONLINE_STATUS.camp.session_path(root, online=True)
+        self.path.parent.mkdir()
+        self.path.touch()
+        self.secondary = self.enterContext(patch.object(ONLINE_STATUS.camp.online_pool, "query"))
+        self.primary = self.enterContext(patch.object(ZFUNC, "wzry_get_official"))
+        self.enterContext(patch.object(ZFUNC, "safe_hero_name", return_value="测试英雄"))
+        self.render = self.enterContext(patch.object(ONLINE_STATUS, "_online_image", return_value="card.png"))
+
+    def test_each_entry_once_and_only_registered_playing_roles_get_another_call(self):
+        users = {str(n): n for n in range(1, 27)}
+        roles = {name: uid + 100 for name, uid in users.items()}
+
+        def secondary(root, stopped, *, reqtype, userid, roleid):
+            if reqtype == "profile":
+                return {"roleList": [
+                    {"roleId": -1, "roleName": "其他区", "gameOnline": 2},
+                    {"roleId": str(roleid), "roleName": f"玩家{userid}",
+                     "gameOnline": 2 if userid <= 3 else int(userid <= 9)},
+                    {"roleId": -2, "roleName": "其他号", "gameOnline": 2}]}
+            return {"isGaming": True, "gaming": {"battleId": "one", "mapName": "排位", "duration": 5}}
+
+        self.secondary.side_effect = secondary
+        with patch.multiple(ONLINE_STATUS, userlist=users, roleidlist=roles):
+            result = ZFUNC.online_process(with_image=True)
+        requests = [call.kwargs for call in self.secondary.call_args_list]
+        self.assertEqual(len(requests), 29)
+        self.assertCountEqual([(r["userid"], r["roleid"]) for r in requests if r["reqtype"] == "profile"],
+                              [(n, n+100) for n in range(1, 27)])
+        self.assertCountEqual([r["roleid"] for r in requests if r["reqtype"] == "btlist"], [101, 102, 103])
+        self.assertEqual(result["error_report"], "")
+        self.assertIn("在线 9 人", result["text"])
+        self.assertNotIn("其他", result["text"])
+        self.primary.assert_not_called()
+
+    def test_failed_battle_only_retries_battle_on_primary_and_reports_recovery(self):
+        self.secondary.side_effect = [
+            {"roleList": [{"roleId": 11, "roleName": "昵称", "gameOnline": 2}]},
+            ONLINE_STATUS.camp.CampError(-30107, "private-content"),
+        ]
+        self.primary.return_value = {"isGaming": True, "gaming": {"heroId": 123, "mapName": "排位", "duration": 9}}
+        result = ZFUNC.online_process(with_image=True)
+        self.primary.assert_called_once_with(reqtype="btlist", userid=1, roleid=11)
+        self.assertIn("排位", result["text"])
+        self.assertIn("-30107", result["error_report"])
+        self.assertNotIn("private-content", result["error_report"])
+        self.assertFalse(result["partial"])
+        self.assertFalse(self.render.call_args.kwargs["partial"])
+
+    def test_batch_stops_secondary_on_failure_and_keeps_successful_profiles(self):
+        good = {"roleList": [{"roleId": 11, "roleName": "已查到", "gameOnline": 1}]}
+        self.secondary.side_effect = [good, TimeoutError("private-content")]
+        self.primary.return_value = {"roleList": [{"roleId": 12, "roleName": "补查", "gameOnline": 1}]}
+        batch = ONLINE_STATUS._OnlineBatch()
+        for uid in (1, 2, 3):
+            batch.query(ONLINE_STATUS._online_role, reqtype="profile", userid=uid, roleid=uid + 10)
+        self.assertEqual(self.secondary.call_count, 2)
+        self.assertEqual([c.kwargs["userid"] for c in self.primary.call_args_list], [2, 3])
+        self.assertIn("请求超时", batch.warning)
+        self.assertNotIn("private-content", batch.warning)
+
+    def test_missing_secondary_uses_legacy_primary_without_error(self):
+        self.path.unlink()
+        self.primary.return_value = {"roleList": [{"roleId": 11, "gameOnline": 0}]}
+        self.assertEqual(ZFUNC.online_process(), ("🐟🐟无人在线", ""))
+        self.primary.assert_called_once_with(reqtype="profile", userid=1, roleid=11)
+        self.secondary.assert_not_called()
+
+    def test_inflight_success_after_failure_is_kept_and_later_detail_uses_primary(self):
+        first_started, fallback_started = Event(), Event()
+
+        def secondary(root, stopped, *, userid, **kwargs):
+            if userid == 1:
+                first_started.set()
+                if not fallback_started.wait(2):
+                    raise AssertionError("fallback did not start")
+                return {"roleList": [{"roleId": 11, "roleName": "昵称", "gameOnline": 2}]}
+            if not first_started.wait(2):
+                raise AssertionError("first request did not start")
+            raise TimeoutError()
+
+        def primary(*, userid, **kwargs):
+            fallback_started.set()
+            if userid == 2:
+                return {"roleList": [{"roleId": 22, "gameOnline": 0}]}
+            return {"isGaming": True, "gaming": {"mapName": "排位", "duration": 9}}
+
+        self.secondary.side_effect = secondary
+        self.primary.side_effect = primary
+        with patch.multiple(ONLINE_STATUS, userlist={"a": 1, "b": 2}, roleidlist={"a": 11, "b": 22}):
+            result = ZFUNC.online_process(with_image=True)
+        self.assertEqual(self.secondary.call_count, 2)
+        self.assertEqual([(c.kwargs["userid"], c.kwargs["reqtype"]) for c in self.primary.call_args_list],
+                         [(2, "profile"), (1, "btlist")])
+        self.assertFalse(result["partial"])
+        self.assertIn("排位", result["text"])
+        self.assertIn("count=1", result["error_report"])
+
+    def test_invalid_secondary_and_failed_primary_return_one_report_not_empty_success(self):
+        self.secondary.return_value = {"roleList": None}
+        self.primary.side_effect = TimeoutError()
+        result = ZFUNC.online_process(with_image=True)
+        self.assertIn("暂时失败", result["text"])
+        self.assertTrue(result["partial"])
+        self.assertIn("营地在线查询副号", result["error_report"])
+        self.assertIn("online.profile", result["error_report"])
+        self.render.assert_not_called()
+        self.assertEqual(self.primary.call_count, 1)
+
+    def test_single_ai_status_never_loads_battle_and_reuses_secondary_path(self):
+        self.secondary.return_value = {"roleList": [{"roleId": "11", "gameOnline": 2}]}
+        self.assertEqual(ZFUNC.player_status_process("a")["data"]["game_state"], "playing")
+        self.assertEqual(self.secondary.call_count, 1)
+        self.primary.assert_not_called()
+        error = RuntimeError("private-content")
+        error.response = Mock(status_code=429)
+        self.secondary.side_effect = error
+        self.primary.return_value = {"roleList": [{"roleId": 11, "gameOnline": 1}]}
+        result = ZFUNC.player_status_process("a")
+        self.assertEqual(result["data"]["game_state"], "online")
+        self.assertIn("HTTP 429", result["text"])
+        self.assertNotIn("private-content", result["text"])
+        self.primary.assert_called_once_with(reqtype="profile", userid=1, roleid=11)
 
 
 if __name__ == "__main__":

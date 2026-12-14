@@ -1,7 +1,10 @@
 """Bot and Web delegate to a reusable SDK client without owning wire protocols."""
 import ast
+from concurrent.futures import ThreadPoolExecutor
 import importlib
 from pathlib import Path
+import threading
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -59,6 +62,75 @@ class CampBoundaryTests(unittest.TestCase):
         self.factory.assert_called_once()
         self.client.reload_session.assert_called_once_with()
         self.client.get_battle_analysis.assert_called_once_with("detail-player", "00099", 7, "relay")
+
+    def test_secondary_checks_cached_session_and_distinct_identity_before_network(self):
+        pool = camp.OnlinePool()
+        self.addCleanup(pool.close)
+        with patch.object(camp, "wait_camp_online_turn", return_value=True):
+            for present, same in ((False, False), (True, True), (True, None)):
+                self.client.login_status.return_value = {"has_session": present}
+                self.client.same_account_as.return_value = same
+                stopped = threading.Event()
+                with self.assertRaises(camp.CampError):
+                    pool.query("/private", stopped, reqtype="profile", userid=1, roleid=2)
+                self.assertTrue(stopped.is_set())
+            with self.assertRaises(ValueError):
+                pool.query("/private", threading.Event(), reqtype="season", userid=1, roleid=2)
+        self.client.login_status.assert_called_with(remote=False)
+        self.client.get_player_profile.assert_not_called()
+        self.client.get_battle_list.assert_not_called()
+        self.client.same_account_as.assert_called_with(camp.session_path("/private"))
+        self.assertEqual(self.factory.call_args.kwargs["state_file"], camp.session_path("/private", online=True))
+
+    def test_secondary_parallel_reads_share_one_rate_limit_and_never_borrow_primary(self):
+        from glorybond import runtime
+
+        class ClockRedis:
+            deadline = 0
+            def set(self, key, value, *, nx, px):
+                self.args = (key, nx, px)
+                now = time.monotonic()
+                if now < self.deadline:
+                    return False
+                self.deadline = now + px / 1000
+                return True
+
+            def pttl(self, key):
+                return int((self.deadline-time.monotonic())*1000)
+
+        redis = ClockRedis()
+        starts, ends, clients = [], [], []
+
+        def read(user, role):
+            starts.append(time.monotonic())
+            time.sleep(0.16)
+            ends.append(time.monotonic())
+            return user
+
+        def new_client(**options):
+            client = Mock()
+            clients.append(client)
+            client.login_status.return_value = {"has_session": True}
+            client.same_account_as.return_value = False
+            client.get_player_profile.side_effect = client.get_battle_list.side_effect = read
+            return client
+
+        self.factory.side_effect = new_client
+        pool = camp.OnlinePool()
+        with patch.object(runtime, "redis_deamon", redis), ThreadPoolExecutor(max_workers=12) as executor:
+            tasks = [executor.submit(pool.query, "/private", threading.Event(),
+                                     reqtype="profile" if n % 2 else "btlist", userid=n, roleid=n+1)
+                     for n in range(12)]
+            self.assertEqual([task.result(timeout=5) for task in tasks], list(range(12)))
+        self.assertIsNone(camp._client)
+        self.assertEqual(redis.args, ("hok:camp:online:next", True, 100))
+        self.assertGreaterEqual(starts[10] - starts[0], 0.99)
+        self.assertLess(starts[1], ends[0])
+        self.assertEqual(len(clients), 10)
+        self.assertEqual(sum(c.reload_session.call_count for c in clients), 2)
+        pool.close()
+        for client in clients:
+            client.close.assert_called_once_with()
 
     def test_wire_protocols_and_crypto_have_no_host_copies(self):
         root = Path(__file__).resolve().parents[1]

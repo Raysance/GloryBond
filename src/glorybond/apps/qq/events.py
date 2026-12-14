@@ -540,7 +540,8 @@ async def f_showonline(bot,event):
         path = existing_absolute_path(result.get("image_path"))
         add_msg(MessageSegment.image(f"file://{path}") if path else result["text"], event=event)
         if result["error_report"]:
-            report_error_text(result["error_report"], operation="战报数据采集", event=event, partial=True)
+            report_error_text(result["error_report"], operation="在线状态查询", event=event,
+                              partial=result.get("partial", True))
     except Exception as error:
         report_exception(error, operation='在线状态查询', event=event)
 @_rnk.handle()

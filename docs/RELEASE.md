@@ -1,5 +1,14 @@
 # Unified public repository
 
+## Separate Camp online queries from routine requests — 2026-12-14
+
+Administrators can bind a distinct account for online status checks. It shares
+a limit of ten requests per second across workers. Each configured player gets
+one profile lookup, with a further lookup only for a match in progress.
+The primary account handles routine requests and fills gaps after a failure
+at its existing one-second interval. QQ keeps successful results and reports
+the failed secondary lookup in the original conversation.
+
 ## Resume paced battle-analysis archiving — 2026-12-13
 
 Daily exports activate a fresh batch of eligible matches after saving ordinary
@@ -68,7 +77,7 @@ Current mappings are [application history](history-map-application.txt) and [ear
 Fixed private dependencies:
 
 - `vendor/hok-player-client`: `d9b32f1dcba5cd0e0af1b97d84c083ff774028df` (version `0.7.3`, ten commits after the `v0.7.3` tag)
-- `vendor/hok-camp-client`: `f029b96760ed3a40118f16cd2e932e76070880a9` (version `0.10.1`)
+- `vendor/hok-camp-client`: `18ec3fc735863a9562ef2e86f88d77df10000580` (version `0.10.1`)
 - `vendor/react-agent-runtime`: `f8e32540bb80dd9346fd98bb71b3c1c01f4ecbd8`
 
 The player client update makes DATA sequence selection and frame writing atomic with automatic heartbeat sends. Public interfaces remain compatible. Research tools, native fixtures and historical release artifacts are now maintained outside the SDK runtime repository; application page tests use synthetic inputs rather than importing those fixtures. The reported server control codes 7/14 still have no confirmed cause.

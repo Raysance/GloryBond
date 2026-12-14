@@ -20,9 +20,10 @@ class DisabledQueriesTests(unittest.TestCase):
     def test_online_uses_camp_and_keeps_steam_without_reading_client_cache(self):
         settings = {'enabled': False, 'players': {'alice': {'uid': 7, 'logic_world_id': 8}}}
         def camp(*, reqtype, **kwargs):
-            return ({'roleList': [{'gameOnline': True, 'roleName': '营地玩家',
+            return ({'roleList': [{'gameOnline': 1, 'roleName': '营地玩家',
                                    'shortRoleJobName': '王者'}]} if reqtype == 'profile' else
                     {'isGaming': False, 'gaming': {}})
+        self.enterContext(patch.object(ONLINE, 'data_root', '/unconfigured/camp'))
         with patch.object(ONLINE, 'player_client_config', settings), \
              patch.object(ONLINE, 'userlist', {'alice': 11}), \
              patch.object(ONLINE, 'roleidlist', {'alice': 22}), \
@@ -40,7 +41,7 @@ class DisabledQueriesTests(unittest.TestCase):
                     self.assertIn('Steam玩家', message)
                     self.assertNotIn('只跟踪王者好友', message)
                     self.assertEqual(errors, '')
-            self.assertEqual(request.call_count, 4)
+            self.assertEqual(request.call_count, 2)
             snapshot.assert_not_called()
             client.assert_not_called()
 

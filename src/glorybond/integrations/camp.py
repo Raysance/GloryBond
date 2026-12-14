@@ -1,9 +1,12 @@
 """Application call-name compatibility; all Camp protocol work belongs to the SDK."""
 import atexit
+import queue
 import threading
 from pathlib import Path
 
 from hok_camp_client import CampClient, CampError
+
+from glorybond.accounts.rate import CAMP_ONLINE_QPS, wait_camp_online_turn
 
 _lock = threading.RLock()
 _client = None
@@ -11,9 +14,65 @@ _client_path = None
 _watch_lock = threading.Lock()
 
 
-def session_path(data_dir):
+def session_path(data_dir, *, online=False):
     """Only the private file location crosses the application/SDK boundary."""
-    return Path(data_dir) / "account_sessions" / "camp-session.json"
+    filename = "camp-online-session.json" if online else "camp-session.json"
+    return Path(data_dir) / "account_sessions" / filename
+
+
+class OnlinePool:
+    """Bounded, independent SDK clients for the secondary account only."""
+
+    def __init__(self):
+        self._dispatch = threading.Lock()
+        self._slots = queue.Queue(maxsize=CAMP_ONLINE_QPS)
+        for _ in range(CAMP_ONLINE_QPS):
+            self._slots.put((None, None))
+
+    def query(self, data_dir, stopped, *, reqtype, userid, roleid):
+        from glorybond.runtime import redis_deamon
+
+        if reqtype not in ("profile", "btlist"):
+            raise ValueError("Unsupported online query")
+        path = session_path(data_dir, online=True)
+        previous, client = self._slots.get()
+        try:
+            # Only serialize dispatch. Network requests on different slots may overlap.
+            with self._dispatch:
+                if stopped.is_set() or not wait_camp_online_turn(redis_deamon, stopped):
+                    return None
+                if client is not None and previous != path:
+                    client.close()
+                    client = None
+                if client is None:
+                    client = CampClient(state_file=path, timeout=8, trust_env=False)
+                    previous = path
+                else:
+                    client.reload_session()
+                if not client.login_status(remote=False)["has_session"]:
+                    raise CampError("logged_out", "副号未登录")
+                if client.same_account_as(session_path(data_dir)) is not False:
+                    raise CampError("account_conflict", "无法确认主副号为不同账号")
+            if stopped.is_set():
+                return None
+            if reqtype == "profile":
+                return client.get_player_profile(userid, roleid)
+            return client.get_battle_list(userid, roleid)
+        except Exception:
+            stopped.set()
+            raise
+        finally:
+            self._slots.put((previous, client))
+
+    def close(self):
+        for _ in range(CAMP_ONLINE_QPS):
+            _, client = self._slots.get()
+            self._slots.put((None, None))
+            if client is not None:
+                client.close()
+
+
+online_pool = OnlinePool()
 
 
 def _get_client(state_file):
@@ -35,6 +94,7 @@ def close():
         if _client is not None:
             _client.close()
             _client = None
+    online_pool.close()
 
 
 atexit.register(close)

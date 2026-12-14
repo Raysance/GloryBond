@@ -28,6 +28,26 @@ def handler(path, name, namespace=None):
 
 
 class ReportDeliveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_online_recovery_keeps_result_and_forwards_diagnostic_to_original_group(self):
+        from glorybond.apps.qq import errors, message_sender
+
+        event = SimpleNamespace(group_id=1234, message_id=5678)
+        result = {"text": "在线 1 人", "error_report": "1. err=副号异常，已转主号补查", "partial": False}
+        send = Mock()
+        namespace = {"add_msg": send, "report_error_text": errors.report_error_text,
+                     "report_exception": errors.report_exception}
+        with (patch.object(ZFUNC, "online_process", return_value=result),
+              patch.object(errors, "_claim", return_value=True),
+              patch.object(message_sender, "add_forward_msg") as forward):
+            await handler('src/glorybond/apps/qq/events.py', 'f_showonline', namespace)(None, event)
+        send.assert_called_once_with("在线 1 人", event=event)
+        forward.assert_called_once()
+        self.assertIs(forward.call_args.kwargs["event"], event)
+        nodes = "\n".join(forward.call_args.args[0])
+        self.assertIn("在线状态查询", nodes)
+        self.assertIn("已转主号补查", nodes)
+        self.assertNotIn("其余部分未完成", nodes)
+
     async def test_daily_push_keeps_successful_images_and_reports_partial_failure(self):
         with tempfile.TemporaryDirectory() as directory:
             image = Path(directory) / 'report.png'

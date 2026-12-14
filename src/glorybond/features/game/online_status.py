@@ -1,9 +1,11 @@
 """Concurrent Honor of Kings and Steam online-status aggregation."""
 
 import logging
+import threading
 from concurrent.futures import ThreadPoolExecutor
 
-from glorybond.config.settings import confs, player_client_config, roleidlist, steam_userlist, userlist
+from glorybond.config.settings import confs, data_root, player_client_config, roleidlist, steam_userlist, userlist
+from glorybond.integrations import camp
 from glorybond.time import current_epoch_seconds, epoch_to_text
 
 
@@ -20,6 +22,84 @@ def _registered_role(roles, roleid):
     return None
 
 
+def _online_role(profile, roleid):
+    roles = profile["roleList"]
+    if not isinstance(roles, list):
+        raise ValueError("营地角色列表格式异常")
+    role = _registered_role(roles, roleid)
+    # Some single-role replies omit the ID. Never borrow a different role's identity.
+    if (role is None and len(roles) == 1
+            and isinstance(roles[0], dict) and "roleId" not in roles[0]):
+        role = roles[0]
+    if role is None:
+        return None
+    state = role.get("gameOnline")
+    if type(state) is not int or state not in (0, 1, 2):
+        raise ValueError("营地资料未返回有效在线状态")
+    if state and not role.get("roleName"):
+        raise ValueError("营地资料未返回玩家昵称")
+    return role
+
+
+def _current_game(result, _roleid):
+    if not result["isGaming"]:
+        return None
+    if not isinstance(result.get("gaming"), dict):
+        raise ValueError("营地对局格式异常")
+    return result["gaming"]
+
+
+def _status_role(profile, roleid):
+    if not isinstance(profile, dict):
+        raise ValueError("营地个人资料格式异常")
+    return _registered_role(profile.get("roleList"), roleid)
+
+
+def _secondary_reason(exc):
+    """Never forward a session file, raw response or SDK account identifier."""
+    code = getattr(exc, "code", None)
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    if status == 429 or str(code) == "-30107":
+        return "请求受限，HTTP 429" if status == 429 else "请求受限，错误码 -30107"
+    if code == "account_conflict":
+        return "无法确认主副号为不同账号"
+    if code == "logged_out" or str(code) in {"-30003", "-30314"}:
+        return "登录态不可用"
+    if type(status) is int:
+        return f"HTTP {status}"
+    if type(code) is int:
+        return f"营地错误码 {code}"
+    if isinstance(exc, (KeyError, TypeError, ValueError)):
+        return "返回数据格式异常"
+    if isinstance(exc, TimeoutError):
+        return "请求超时"
+    return type(exc).__name__
+
+
+class _OnlineBatch:
+    """Only retry the failed or still pending reads through the normal primary client."""
+
+    def __init__(self):
+        self.secondary = camp.session_path(data_root, online=True).is_file()
+        self.stopped = threading.Event()
+        self.lock = threading.Lock()
+        self.warning = ""
+
+    def query(self, parse, **params):
+        if self.secondary and not self.stopped.is_set():
+            try:
+                result = camp.online_pool.query(data_root, self.stopped, **params)
+                if result is not None or not self.stopped.is_set():
+                    return parse(result, params["roleid"])
+            except Exception as exc:
+                self.stopped.set()
+                with self.lock:
+                    if not self.warning:
+                        self.warning = f"营地在线查询副号异常（{_secondary_reason(exc)}），未完成的请求已转主号按每秒 1 次补查。"
+                        logging.warning("CAMP_ONLINE_FALLBACK %s", self.warning)
+        return parse(_zfunc_call("wzry_get_official", **params), params["roleid"])
+
+
 def player_status_process(realname):
     """Read one configured Camp role's current state and last offline record."""
     if realname not in userlist or realname not in roleidlist:
@@ -27,10 +107,8 @@ def player_status_process(realname):
     userid, roleid = userlist[realname], roleidlist[realname]
     if not userid or not roleid:
         raise ValueError("玩家未登记营地账号或角色")
-    profile = _zfunc_call("wzry_get_official", reqtype="profile", userid=userid, roleid=roleid)
-    if not isinstance(profile, dict):
-        raise ValueError("营地个人资料格式异常")
-    role = _registered_role(profile.get("roleList"), roleid)
+    batch = _OnlineBatch()
+    role = batch.query(_status_role, reqtype="profile", userid=userid, roleid=roleid)
     state_value = role.get("gameOnline") if role is not None else None
     state = {0: "offline", 1: "online", 2: "playing"}.get(state_value, "unknown") \
         if type(state_value) is int else "unknown"
@@ -46,6 +124,8 @@ def player_status_process(realname):
              "上次游戏离线时间：" + (offline_at if offline_at else "未知/不可用")]
     if role is None:
         lines.append("营地资料未返回目标角色。")
+    if batch.warning:
+        lines.append(batch.warning)
     lines.append("时间为北京时间，来源为本次营地个人资料查询。此接口不提供上次登录时间；"
                  "上次离线记录不代表当前离线，不能据此断言多久没上线，也不能用最近对局时间补齐。")
     return {"text": "\n".join(lines), "data": {
@@ -196,33 +276,29 @@ def online_process(*, use_client=None, with_image=False):
 
     enabled = bool(player_client_config.get("enabled", False))
     use_client = enabled if use_client is None else bool(use_client and enabled)
+    batch = _OnlineBatch()
 
     def process_user(realname):
         userid = userlist[realname]
         roleid = roleidlist[realname]
         params = {"reqtype": "profile", "userid": userid, "roleid": roleid}
         try:
-            profile = _zfunc_call("wzry_get_official", **params)
-            roles = profile["roleList"]
-            role = _registered_role(roles, roleid)
-            # Some single-role replies omit the ID. Never borrow a different role's identity.
-            if (role is None and isinstance(roles, list) and len(roles) == 1
-                    and isinstance(roles[0], dict) and "roleId" not in roles[0]):
-                role = roles[0]
-            if role is None or not role["gameOnline"]:
+            role = batch.query(_online_role, **params)
+            if role is None or role["gameOnline"] == 0:
                 return None, None, []
             player = {"name": role["roleName"], "job": role.get("shortRoleJobName", "")}
             if with_image:
                 player["avatar"] = wzry_role_icon_url(role.get("roleIcon"))
+            if role["gameOnline"] == 1:
+                return player, None, []
         except Exception as error:
             return None, None, [_zfunc_call("_build_traversal_error", "online.profile", realname, params, error)]
 
         params["reqtype"] = "btlist"
         try:
-            battle_list = _zfunc_call("wzry_get_official", **params)
-            if not battle_list["isGaming"]:
+            game = batch.query(_current_game, **params)
+            if game is None:
                 return player, None, []
-            game = battle_list["gaming"]
             player["hero_id"] = game.get("heroId")
             player["hero"] = _zfunc_call("safe_hero_name", player["hero_id"])
             return player, game, []
@@ -362,10 +438,13 @@ def online_process(*, use_client=None, with_image=False):
     if use_client:
         message += "\n\n只跟踪王者好友"
 
+    reports = list(traversal_errors)
+    if batch.warning:
+        reports.insert(0, {"source": "online.camp_online", "name": "营地副号", "error": batch.warning})
     error_report = _zfunc_call(
         "format_traversal_error_report",
         "在线遍历",
-        traversal_errors,
+        reports,
     )
     if not with_image:
         return message, error_report
@@ -376,4 +455,5 @@ def online_process(*, use_client=None, with_image=False):
                                        partial=bool(traversal_errors))
         except Exception as exc:
             logging.warning("ONLINE_IMAGE_FAILED: %s", type(exc).__name__)
-    return {"text": message, "image_path": image_path, "error_report": error_report}
+    return {"text": message, "image_path": image_path, "error_report": error_report,
+            "partial": bool(traversal_errors)}

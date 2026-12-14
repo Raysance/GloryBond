@@ -52,6 +52,9 @@ class AccountRouteTests(unittest.TestCase):
         result = self.client.get('/admin/funcs/account-sessions')
         self.assertEqual(result.status_code, 200)
         self.assertIn('账号登录态', result.text)
+        self.assertIn('data-provider="camp"', result.text)
+        self.assertIn('data-provider="camp_online"', result.text)
+        self.assertIn('每秒最多 10 次', result.text)
         self.assertIn('X-Account-CSRF', result.text)
         self.assertNotIn(web.SECRET_KEY, result.text)
         self.assertNotIn('innerHTML', result.text)
@@ -74,3 +77,7 @@ class AccountRouteTests(unittest.TestCase):
         self.bridge.assert_not_called()
         self.assertEqual(self.client.post('/admin/funcs/account-sessions/action',json=base,headers=headers).status_code,200)
         self.bridge.assert_awaited_once_with(base)
+        secondary = {**base, 'provider': 'camp_online'}
+        self.assertEqual(self.client.post('/admin/funcs/account-sessions/action', json=secondary).status_code, 403)
+        self.assertEqual(self.client.post('/admin/funcs/account-sessions/action', json=secondary, headers=headers).status_code, 200)
+        self.bridge.assert_awaited_with(secondary)

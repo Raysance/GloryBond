@@ -6,9 +6,9 @@
 
 ## 会话归属
 
-正式会话位于 `HOK_DATA_DIR/account_sessions/camp-session.json`，权限0600，由SDK读取和保存。Bot/Web只向 `CampClient(state_file=...)` 传路径，不读取token、userKey、完整登录响应或调用 `export_session()`。每次查询前调用 `reload_session()`；同一进程复用实例，保留至少1秒的请求间隔。
+主号会话位于 `HOK_DATA_DIR/account_sessions/camp-session.json`，可选的在线副号使用同目录的 `camp-online-session.json`，权限0600，由SDK读取和保存。Bot/Web只向 `CampClient(state_file=...)` 传路径，不读取token、userKey、完整登录响应或调用 `export_session()`。每次查询前调用 `reload_session()`；同一进程复用实例，保留至少1秒的请求间隔。
 
-管理员登录流程在临时SDK文件中完成扫码和角色选择。原会话继续可用；远端验证、挑战期限和Redis租约均通过后，调用SDK `save_session()` 带旧版本标识原子发布。并发更新时SDK拒绝覆盖，业务配置、玩家映射与.env不写入营地凭据。
+管理员登录流程在临时SDK文件中完成扫码和角色选择。原会话继续可用；远端验证、挑战期限和Redis租约均通过后，在主副号共用的发布锁内通过 `same_account_as` 检查另一份会话，拒绝相同营地账号，再调用 SDK `save_session()` 带旧版本标识原子发布。并发更新时SDK拒绝覆盖，业务配置、玩家映射与.env不写入营地凭据。
 
 旧.env完整会话只在部署时由SDK的 `tools/session/import_saved_session.py` 离线迁移。工具不联网、不打印内容、不覆盖已有目标、不修改源文件。旧营地配置字段不再用于请求。正式会话需作为私有运行数据备份，不能放进公开产物目录。
 
@@ -48,9 +48,17 @@ SDK持续解码同一目标的直播，仅保存最新JPEG。重复截图等待�
 
 观战结束推送仅在用户回答“是”后启用，宿主用已有 `battleInfo.battleDetailUrl` 的明确战绩参数定位目标，按分钟经共享客户端请求战绩列表；按 `gameSeq`、`gameSvrId`、`pvpType`、`relaySvrId` 精确匹配已结束记录。观战中的中转编号可用无符号32位数表示，战绩列表可用对应的有符号32位数表示；宿主只在该范围内归一比较，缺失、越界和真正不同的编号不能匹配，详情请求保留结束记录中的原始表示。当前玩家已开始下一局不否定旧局的结束记录。匹配后复用个人战绩查询的归档读取、单局生成和发送流程，自动推送将开头的“最后一局”改为“观战对局战绩”。没有额外观战申请，也不新增SDK端点。缺少参数时不按时间或最新记录猜测。
 
+## 在线查询与补查
+
+每个 `userlist` 配置项查一次营地资料，保留单独登记的小号。在返回的 `roleList` 中本地匹配登记的 `roleId`，不按区服追加请求。仅 `gameOnline=2` 时再查一次该角色的对局，获取英雄、模式、时长及同局标识。正常请求数等于登记条目数加正在对局的登记角色数，头像下载、Steam 和异常补查另计。
+
+`integrations/camp.py` 的 `OnlinePool` 只接受在线状态的资料与战绩列表读取。最多复用10个副号 SDK 实例，每个实例保留原间隔，`accounts/rate.py` 在 Redis DB0 用 `hok:camp:online:next` 将跨进程、跨批次的副号请求合计限制在每100毫秒一次。此为应用上限，服务端仍可限流。发请求前在本地检查副号会话及 `same_account_as` 的结果，只有确认账号不同才允许使用副号。不会为每个玩家增加远程登录检查。
+
+未绑定副号时走原主号。副号读取或限速失败后，`_OnlineBatch` 停止本批后续副号请求，保留成功的资料和在途成功结果。只补查失败与待查请求，沿用 `facade.wzry_get_official` 的主号实例，与常规业务共用每秒一次的间隔。QQ 命令在原会话附一条合并转发诊断，补查完整时图片不标记为部分失败。常规资料、战绩、回顾、榜单和观战不使用副号。
+
 ## 玩家状态与上次离线时间
 
-QQ AI 的玩家状态查询通过 `hok_business` 中的 `player_status_process(realname)` 调用，业务实现位于 `features/game/online_status.py`，仍经 `facade.wzry_get_official(reqtype="profile")` 和共享 SDK 客户端读取一次个人资料。按配置的 `roleId` 在 `roleList` 中匹配角色，`gameOnline` 的 `0/1/2` 分别表示离线、在线和游戏中，其余值保持未知。`offlineTime` 仅接受有效的正整数 Unix 秒，输出原时间戳及北京时间；缺失或无效时返回未知。
+QQ AI 的玩家状态查询通过 `hok_business` 中的 `player_status_process(realname)` 调用，业务实现位于 `features/game/online_status.py`，共用上述在线副号与补查机制，正常只读取一次个人资料。按配置的 `roleId` 在 `roleList` 中匹配角色，`gameOnline` 的 `0/1/2` 分别表示离线、在线和游戏中，其余值保持未知。`offlineTime` 仅接受有效的正整数 Unix 秒，输出原时间戳及北京时间；缺失或无效时返回未知。
 
 这是上次游戏离线时间，不是上次登录时间；当前在线或游戏中时也可能保留旧离线记录，不能据此计算持续离线或多久未上线。宿主不返回完整资料或内部账号 ID，不联查战绩、不补造时间，也不启动后台采集。本地 Web 仍未接入 QQ 业务函数目录。离线验证见 `tests/test_player_status.py` 与 `tests/test_hok_function_calls.py`。
 

@@ -11,6 +11,7 @@ FACADE = import_project_module("glorybond.features.facade")
 
 class PlayerStatusTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.object(STATUS, "data_root", "/unconfigured/camp"))
         for name, value in (("userlist", {"player": 1001}), ("roleidlist", {"player": 42})):
             patcher = patch.object(STATUS, name, value)
             patcher.start()

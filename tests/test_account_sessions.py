@@ -52,6 +52,42 @@ class LoginTests(unittest.TestCase):
         self.provider.start()
         self.addCleanup(self.provider.stop)
 
+    def test_camp_sessions_have_independent_files_challenges_and_status(self):
+        main = self.manager.start("camp")
+        secondary = self.manager.start("camp_online")
+        self.assertNotEqual(main["challenge_id"], secondary["challenge_id"])
+        self.assertEqual(self.manager.poll("camp_online", main["challenge_id"])["state"], "expired")
+        self.client.select_role.return_value = ("authenticated", None)
+        result = self.manager.dispatch({"action": "select_role", "provider": "camp_online",
+                                        "role_choice": 0, "challenge_id": secondary["challenge_id"]})
+        self.assertEqual(result["state"], "authenticated")
+        self.assertIn("camp", self.manager.active)
+        self.assertTrue(self.manager.cached("camp_online")["authenticated"])
+        self.assertIsNone(self.manager.cached("camp")["authenticated"])
+        with patch.object(providers, "CampClient"):
+            primary = Manager.provider(self.manager, "camp", {}, self.root)
+            online = Manager.provider(self.manager, "camp_online", {}, self.root)
+        self.assertEqual(primary.path.name, "camp-session.json")
+        self.assertEqual(online.path.name, "camp-online-session.json")
+        self.assertEqual((primary.path, online.path), (online.other_path, primary.other_path))
+
+    def test_duplicate_account_is_rejected_without_replacing_existing_login(self):
+        for name in ("camp", "camp_online"):
+            with patch.object(providers, "CampClient") as factory:
+                provider = Manager.provider(self.manager, name, {}, self.root)
+                provider.client.same_account_as.return_value = True
+                with self.assertRaises(providers.SameCampAccount):
+                    provider.commit()
+                factory.return_value.save_session.assert_not_called()
+        self.manager.record("camp_online", providers.status(True, "旧会话"))
+        qr = self.manager.start("camp_online")
+        self.client.commit.side_effect = providers.SameCampAccount
+        result = self.manager.poll("camp_online", qr["challenge_id"])
+        self.assertEqual(result["state"], "error")
+        self.assertIn("同一个营地账号", result["message"])
+        self.assertNotIn("camp_online", self.manager.active)
+        self.assertEqual(self.manager.cached("camp_online")["message"], "旧会话")
+
     def test_json_roundtrip_preserves_backslashes_quotes_and_other_settings(self):
         value = json.dumps({'raw': 'quoted\' " \\n literal', 'nested': json.dumps({'quote': '"'})}, ensure_ascii=False)
         store.save_secrets(self.env, {'HOK_PLAYER_CLIENT_SESSION_JSON': value}, self.root)
@@ -283,6 +319,13 @@ class PinnedTlsTests(unittest.TestCase):
 
 
 class CredentialHotReloadTests(unittest.TestCase):
+    def test_unconfigured_camp_check_never_contacts_the_service(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(providers, "CampClient") as factory:
+            factory.return_value.login_status.return_value = {"has_session": False}
+            provider = providers.Camp(Path(folder) / "camp-online-session.json", Path(folder))
+            self.assertFalse(provider.check()["authenticated"])
+            factory.return_value.login_status.assert_called_once_with(remote=False)
+
     def test_camp_provider_commits_through_sdk_without_exporting_tokens(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

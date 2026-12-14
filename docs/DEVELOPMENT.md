@@ -12,7 +12,7 @@ The application, Camp SDK and their CI use Python 3.13, matching production. Oth
 
 Development tools run through `python -m tools.debugger <script-or-module>`, or `python tools/debugger/run.py <script-or-module>` to use the existing debug environment. Tests run with `python -m unittest discover -s tests`; Web tests are included. Frontend tests use `node tests/web/<test-name>.cjs`. Application imports always use `glorybond.*`, while private SDK imports retain their own public package names.
 
-Prepare the real root `.env` and `config.yaml` separately. Both are ignored by Git. `.env` contains other-service keys, passwords, database DSNs and login sessions; Camp sessions are owned by its SDK in `HOK_DATA_DIR/account_sessions/camp-session.json`; `config.yaml` contains settings plus private user/account mappings. They are never public templates or part of source bundles. `HOK_ENV_FILE` and `HOK_CONFIG_FILE` can explicitly override their paths.
+Prepare the real root `.env` and `config.yaml` separately. Both are ignored by Git. `.env` contains other-service keys, passwords, database DSNs and login sessions. The Camp SDK owns the primary `camp-session.json` and optional `camp-online-session.json` in `HOK_DATA_DIR/account_sessions/`. Use separate accounts for these two sessions. `config.yaml` contains settings plus private user/account mappings. They are never public templates or part of source bundles. `HOK_ENV_FILE` and `HOK_CONFIG_FILE` can explicitly override their paths.
 
 ## Production updates
 

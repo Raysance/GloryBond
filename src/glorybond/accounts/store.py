@@ -1,5 +1,6 @@
 """Other-service login persistence; Camp session files belong to its SDK."""
 import fcntl
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,15 @@ def private_directory(path):
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
     path.chmod(0o700)
     return path
+
+
+@contextmanager
+def camp_publish_lock(directory):
+    """Serialize the cross-account identity check and publication across login workers."""
+    fd = os.open(private_directory(directory) / "camp-publish.lock", os.O_CREAT | os.O_RDWR, 0o600)
+    with os.fdopen(fd, "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
 
 
 def atomic_write(path, value):

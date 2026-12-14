@@ -8,10 +8,9 @@ import uuid
 
 import redis
 
-from glorybond.accounts import providers, store
+from glorybond.accounts import ACCOUNT_NAMES, CAMP_PROVIDERS, providers, store
 from glorybond.accounts.rate import RESERVE, COOLDOWN, AUTH_PREFIX as PREFIX, PLAYER_RATE_PREFIX
 
-NAMES = {"camp": "王者营地", "official": "王者官方客户端", "napcat": "NapCat QQ"}
 RELEASE = "if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0"
 
 
@@ -61,10 +60,12 @@ class Manager:
             self.redis.set(PREFIX + name + ":start", "1", ex=60)
 
     def provider(self, name, env, directory):
-        if name == "camp":
+        if name in CAMP_PROVIDERS:
             from glorybond.integrations.camp import session_path
-            return providers.Camp(session_path(self.directory.parent), directory)
-        kind = {"camp": providers.Camp, "official": providers.Official, "napcat": providers.NapCat}[name]
+            online = name == "camp_online"
+            return providers.Camp(session_path(self.directory.parent, online=online), directory,
+                                  other_path=session_path(self.directory.parent, online=not online))
+        kind = {"official": providers.Official, "napcat": providers.NapCat}[name]
         args = (self.config(), env, directory)
         return kind(*args, self.official_gate) if name == "official" else kind(*args)
 
@@ -119,7 +120,7 @@ class Manager:
         directory = store.private_directory(self.directory / token)
         client = None
         try:
-            client = self.provider(name, {} if name == "camp" else store.secrets(self.env_file), directory)
+            client = self.provider(name, {} if name in CAMP_PROVIDERS else store.secrets(self.env_file), directory)
             result = client.check()
         except providers.Disabled:
             result = providers.status(None, providers.OFFICIAL_DISABLED_MESSAGE)
@@ -150,7 +151,7 @@ class Manager:
         directory = store.private_directory(self.directory / token)
         client = None
         try:
-            env = {} if name == "camp" else store.secrets(self.env_file)
+            env = {} if name in CAMP_PROVIDERS else store.secrets(self.env_file)
             client = self.provider(name, env, directory)
             png = client.start(directory)
             if name == "napcat" and png is None:
@@ -166,7 +167,7 @@ class Manager:
                 return {"state": "authenticated", "message": "当前 QQ 登录账号已同步"}
             if not isinstance(png, bytes) or not png.startswith(b"\x89PNG\r\n\x1a\n") or len(png) > 1048576:
                 raise ValueError("Invalid QR image")
-            expected = {} if name == "camp" else {"HOK_PLAYER_CLIENT_SESSION_JSON": env.get("HOK_PLAYER_CLIENT_SESSION_JSON")}
+            expected = {} if name in CAMP_PROVIDERS else {"HOK_PLAYER_CLIENT_SESSION_JSON": env.get("HOK_PLAYER_CLIENT_SESSION_JSON")}
             if name == "official":
                 expected["HOK_PLAYER_CLIENT_ACCOUNT_JSON"] = env.get("HOK_PLAYER_CLIENT_ACCOUNT_JSON")
             if name == "napcat":
@@ -207,7 +208,7 @@ class Manager:
             if state == "authenticated":
                 if time.time() >= challenge["expires_at"] or self.redis.get(PREFIX + name + ":lease") != token.encode():
                     raise ValueError("Login lease expired")
-                if name == "camp":
+                if name in CAMP_PROVIDERS:
                     challenge["provider"].commit()
                 elif updates:
                     store.save_secrets(self.env_file, updates, self.directory, expected=challenge["expected"], config_file=self.config_file)
@@ -219,6 +220,9 @@ class Manager:
             if state not in ("waiting_scan", "waiting_confirmation"):
                 self.discard(name)
             return {"state": state, "message": message}
+        except providers.SameCampAccount:
+            self.discard(name)
+            return {"state": "error", "message": "主号和副号不能使用同一个营地账号。已保留原登录态，请换号扫码。"}
         except Limited:
             # Final QR authorization must never be exchanged twice after completion.
             self.discard(name)
@@ -232,8 +236,8 @@ class Manager:
         self.cleanup()
         name, action = request.get("provider"), request.get("action")
         if action == "list":
-            return {"accounts": [{"provider": n, "name": label, **self.cached(n)} for n, label in NAMES.items()]}
-        if name not in NAMES:
+            return {"accounts": [{"provider": n, "name": label, **self.cached(n)} for n, label in ACCOUNT_NAMES.items()]}
+        if name not in ACCOUNT_NAMES:
             raise ValueError("Invalid provider")
         if action == "check":
             return self.check(name)
@@ -241,7 +245,7 @@ class Manager:
             return self.start(name)
         if action == "select_role":
             choice = request.get("role_choice")
-            if name != "camp" or type(choice) is not int or not 0 <= choice < 100:
+            if name not in CAMP_PROVIDERS or type(choice) is not int or not 0 <= choice < 100:
                 raise ValueError("Invalid role choice")
             return self.poll(name, str(request.get("challenge_id", "")), role_choice=choice)
         if action == "poll":
