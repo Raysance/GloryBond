@@ -3,11 +3,12 @@
 ## Separate Camp online queries from routine requests — 2026-12-14
 
 Administrators can bind a distinct account for online status checks. It shares
-a limit of ten requests per second across workers. Each configured player gets
+a limit of three requests per second across workers (334 ms between starts). Each configured player gets
 one profile lookup, with a further lookup only for a match in progress.
 The primary account handles routine requests and fills gaps after a failure
 at its existing one-second interval. QQ keeps successful results and reports
 the failed secondary lookup in the original conversation.
+Online status cards now use an 800-pixel-wide PNG. Other cards keep their existing dimensions.
 
 ## Resume paced battle-analysis archiving — 2026-12-13
 

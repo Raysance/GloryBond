@@ -93,7 +93,7 @@
 - 管理控制台入口 `/admin/funcs/account-sessions`，模板 `AdminPages/AccountSessions.html`；只经 AdminKey Cookie 鉴权，页面和 API 统一 no-store/no-referrer/noindex。GET `/state` 只读缓存，不自动调用外部服务。POST `/action` 限定 camp/camp_online/official/napcat 和 check/start/poll/select_role，校验独立 HMAC CSRF header，拒绝 cross-site 请求，select_role 只接受 camp 或 camp_online 的有效 challenge_id 和整数 role_choice，角色身份始终由服务端保存的真实角色列表提供；不接收路径、命令、凭据或任意 API 参数。
 - `account_sessions.py` 按 `runtime_config.RUNTIME` 固定路径启动 NBot `glorybond.accounts.worker`，复用 NBot venv；不导入 NoneBot、不启动第二个机器人。固定 stdin/stdout JSON RPC 串行执行，取消/超时关闭进程，不重放授权交换；stderr 丢弃，不把原始异常、二维码 URL、token 或 session 返回前端。Web shutdown 回收子进程。
 - 浏览器只在显式生成二维码后按6秒间隔轮询，隐藏页面暂停，过期或退出销毁图片；全部文本用 textContent。真实二维码只经受保护接口提供 data URI，不落公开目录。服务端 DB0 限速/租约独立于页面，刷新页面不会绕过。
-- 营地主号和在线副号分别由 SDK 在 `HOK_DATA_DIR/account_sessions/` 下的 `camp-session.json`、`camp-online-session.json` 管理。两个入口独立维护二维码、缓存和租约，发布前在同一文件锁内通过 SDK 比较账号并拒绝重复绑定，适配层只传路径、租约和不含凭据的版本标识；官方会话仍由独立登录适配层保存至 `.env`；管理员允许切换不同账号，营地多角色选择只展示标签与局部索引，不披露登录材料。NapCat 使用自身会话并在成功后同步 QQ 身份/重启账号，在线时支持同步当前账号，WebUI token 只存在 `.env`。营地查询前由SDK的 `reload_session()` 加载新登录态；Web配置不读取营地token或完整会话。用户说明见 `docs/accounts.md`，并从根README链接。
+- 营地主号和在线副号分别由 SDK 在 `HOK_DATA_DIR/account_sessions/` 下的 `camp-session.json`、`camp-online-session.json` 管理。在线副号卡片从 `accounts/rate.py` 的 `CAMP_ONLINE_QPS` 读取每秒请求上限。两个入口独立维护二维码、缓存和租约，发布前在同一文件锁内通过 SDK 比较账号并拒绝重复绑定，适配层只传路径、租约和不含凭据的版本标识；官方会话仍由独立登录适配层保存至 `.env`；管理员允许切换不同账号，营地多角色选择只展示标签与局部索引，不披露登录材料。NapCat 使用自身会话并在成功后同步 QQ 身份/重启账号，在线时支持同步当前账号，WebUI token 只存在 `.env`。营地查询前由SDK的 `reload_session()` 加载新登录态；Web配置不读取营地token或完整会话。用户说明见 `docs/accounts.md`，并从根README链接。
 - `PlayerClient.enabled=false` 时，登录适配层阻止官方客户端检查、扫码及轮询并显示停用，关闭已有授权挑战；营地和 NapCat 的授权流程继续使用，不清理已保存的官方凭据。
 
 ## 客户端战绩展示

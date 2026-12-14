@@ -54,7 +54,7 @@ class AccountRouteTests(unittest.TestCase):
         self.assertIn('账号登录态', result.text)
         self.assertIn('data-provider="camp"', result.text)
         self.assertIn('data-provider="camp_online"', result.text)
-        self.assertIn('每秒最多 10 次', result.text)
+        self.assertIn('每秒最多 3 次', result.text)
         self.assertIn('X-Account-CSRF', result.text)
         self.assertNotIn(web.SECRET_KEY, result.text)
         self.assertNotIn('innerHTML', result.text)

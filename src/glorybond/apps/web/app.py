@@ -1358,6 +1358,7 @@ async def submit_user_info(request: Request, changes: list = Body(...), AdminKey
 
 # Account login operations remain behind the existing administrator cookie.
 from glorybond.accounts import ACCOUNT_NAMES, CAMP_PROVIDERS
+from glorybond.accounts.rate import CAMP_ONLINE_QPS
 from glorybond.apps.web.account_sessions import bridge as account_login_bridge, HEADERS as ACCOUNT_HEADERS
 
 
@@ -1373,7 +1374,8 @@ async def account_sessions_page(request: Request, AdminKey: str = Cookie(None)):
         return RedirectResponse("/admin/login", status_code=303, headers=ACCOUNT_HEADERS)
     from glorybond.apps.web.chat_trace import _render
     return _render(templates, "AdminPages/AccountSessions.html",
-                   {"request": request, "csrf": _account_csrf(), "providers": ACCOUNT_NAMES}, headers=ACCOUNT_HEADERS)
+                   {"request": request, "csrf": _account_csrf(), "providers": ACCOUNT_NAMES,
+                    "camp_online_qps": CAMP_ONLINE_QPS}, headers=ACCOUNT_HEADERS)
 
 
 @app.get("/admin/funcs/account-sessions/state")

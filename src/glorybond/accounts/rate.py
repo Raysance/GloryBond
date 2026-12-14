@@ -1,4 +1,6 @@
 """Shared atomic DB0 limits; importing performs no IO."""
+from math import ceil
+
 RESERVE = """
 local clock = redis.call('TIME')
 local now = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
@@ -33,13 +35,14 @@ return 1
 
 AUTH_PREFIX = "hok:auth:"
 PLAYER_RATE_PREFIX = "hok:player_client:rate"
-CAMP_ONLINE_QPS = 10
+CAMP_ONLINE_QPS = 3
 
 
 def wait_camp_online_turn(redis, stopped):
     """One shared start interval for all online lookups, including other workers."""
     key = "hok:camp:online:next"
-    interval_ms = 1000 // CAMP_ONLINE_QPS
+    # Round up so four requests cannot start in one rolling second at 3 QPS.
+    interval_ms = ceil(1000 / CAMP_ONLINE_QPS)
     while not stopped.is_set():
         if redis.set(key, "1", nx=True, px=interval_ms):
             return True

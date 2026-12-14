@@ -84,25 +84,36 @@ class OnlineStatusTests(unittest.TestCase):
             {"mode": "巅峰赛", "duration": None, "players": [{"name": "己"}]},
         ]
         card = view.render(matches, [{"name": "庚"}], [], {}, checked="12:00", platform_icons={})
+        self.assertEqual(card.width, 800)
+        scale = card.width / view.ui.WIDTH
         top = view.TOP + view.TITLE
-        x = view.GROUP_X
+        x = round(view.GROUP_X * scale)
         white = (255, 255, 255)
-        self.assertLess(view.MATCH_X + view.MATCH_WIDTH / 2, x)
-        self.assertLess(x, view.ICON_X - 48)
+        self.assertLess(view.MATCH_X + view.MATCH_WIDTH / 2, view.GROUP_X)
+        self.assertLess(view.GROUP_X, view.ICON_X - 48)
         for start, count in ((0, 3), (3, 2), (5, 1)):
             center = top + start * view.ROW + count * view.ROW // 2
             half_span = (count - 1) * view.MATCH_ROW // 2
-            line = card.getpixel((x, center))
+            line = card.getpixel((x, round(center * scale)))
             self.assertGreater(line[1] - line[0], 60)
-            for y in range(center - half_span - 26, center + half_span + 27):
+            # Keep the solid-colour check clear of the resampled rounded ends.
+            for y in range(round((center - half_span - 24) * scale), round((center + half_span + 24) * scale)):
                 self.assertEqual(card.getpixel((x, y)), line)
             for direction in (-1, 1):
-                self.assertEqual(card.getpixel((x, center + direction * (half_span + 36))), white)
+                self.assertEqual(card.getpixel((x, round((center + direction * (half_span + 36)) * scale))), white)
         for offset in (3, 5, 6, 6.5):
-            self.assertEqual(card.getpixel((x, top + round(offset * view.ROW))), white)
-        for side in (x - 6, x + 6):
-            strip = card.crop((side, top + 8, side + 1, top + 7 * view.ROW))
+            self.assertEqual(card.getpixel((x, round((top + offset * view.ROW) * scale))), white)
+        for side in (x - 4, x + 4):
+            strip = card.crop((side, round((top + 8) * scale), side + 1, round((top + 7 * view.ROW) * scale)))
             self.assertTrue(all(low >= 250 for low, _ in strip.getextrema()))
+
+    def test_online_only_downsamples_proportionally_including_empty_and_partial_cards(self):
+        from glorybond.rendering import gen_online_status as view
+
+        self.assertEqual(view.ui.WIDTH, 1200)
+        for partial in (False, True):
+            card = view.render([], [], [], {}, checked="12:00", platform_icons={}, partial=partial)
+            self.assertEqual(card.size, (800, round((374 + 54 * partial) * 800 / 1200)))
 
     def test_qq_card_groups_a_shared_game_and_uses_cached_icons_without_requerying_players(self):
         from glorybond.config import settings
@@ -149,7 +160,7 @@ class OnlineStatusTests(unittest.TestCase):
             self.assertFalse(steam_rows[2]["game"])
             self.assertEqual(set(images), {"https://test/107", "test-icon"})
             with Image.open(result["image_path"]) as card:
-                self.assertEqual((card.format, card.width), ("PNG", 1200))
+                self.assertEqual((card.format, card.width), ("PNG", 800))
             second = ZFUNC.online_process(with_image=True)
             self.assertNotEqual(result["image_path"], second["image_path"])
             self.assertTrue(Path(result["image_path"]).is_file())

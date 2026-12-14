@@ -16,7 +16,7 @@
 {% for provider, label in providers.items() %}
 <section class="card" data-provider="{{ provider }}"><h2>{{ label }}</h2>
 {% if provider == 'camp' %}<p>负责常规业务和副号失败后的补查，共用每秒 1 次的限制。</p>
-{% elif provider == 'camp_online' %}<p>仅查询在线状态，每秒最多 10 次。未绑定时由主号按原速查询。</p>{% endif %}
+{% elif provider == 'camp_online' %}<p>仅查询在线状态，每秒最多 {{ camp_online_qps }} 次。未绑定时由主号按原速查询。</p>{% endif %}
 <span class="badge">尚未检查</span><p class="message" role="status" aria-live="polite">请手动检查登录状态</p><p class="time"></p>
 <div class="actions"><button data-action="check">检查状态</button><button class="secondary" data-action="start">{{ '同步 / 扫码登录' if provider == 'napcat' else '扫码登录 / 切换账号' }}</button><button class="secondary" data-action="resume" hidden>继续扫码</button></div>
 <div class="roles" hidden><label>选择王者角色 <select aria-label="王者角色"></select></label><button data-action="select_role">使用该角色</button></div>

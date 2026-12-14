@@ -87,11 +87,15 @@ class CampBoundaryTests(unittest.TestCase):
 
         class ClockRedis:
             deadline = 0
+            def __init__(self):
+                self.reservations = []
+
             def set(self, key, value, *, nx, px):
                 self.args = (key, nx, px)
                 now = time.monotonic()
                 if now < self.deadline:
                     return False
+                self.reservations.append(now)
                 self.deadline = now + px / 1000
                 return True
 
@@ -99,12 +103,14 @@ class CampBoundaryTests(unittest.TestCase):
                 return int((self.deadline-time.monotonic())*1000)
 
         redis = ClockRedis()
-        starts, ends, clients = [], [], []
+        clients = []
+        overlap = threading.Event()
 
         def read(user, role):
-            starts.append(time.monotonic())
-            time.sleep(0.16)
-            ends.append(time.monotonic())
+            if len(redis.reservations) == 1:
+                self.assertTrue(overlap.wait(2), "The first read blocked the next dispatch")
+            else:
+                overlap.set()
             return user
 
         def new_client(**options):
@@ -117,16 +123,17 @@ class CampBoundaryTests(unittest.TestCase):
 
         self.factory.side_effect = new_client
         pool = camp.OnlinePool()
-        with patch.object(runtime, "redis_deamon", redis), ThreadPoolExecutor(max_workers=12) as executor:
+        with patch.object(runtime, "redis_deamon", redis), ThreadPoolExecutor(max_workers=5) as executor:
             tasks = [executor.submit(pool.query, "/private", threading.Event(),
                                      reqtype="profile" if n % 2 else "btlist", userid=n, roleid=n+1)
-                     for n in range(12)]
-            self.assertEqual([task.result(timeout=5) for task in tasks], list(range(12)))
+                     for n in range(5)]
+            self.assertEqual([task.result(timeout=5) for task in tasks], list(range(5)))
         self.assertIsNone(camp._client)
-        self.assertEqual(redis.args, ("hok:camp:online:next", True, 100))
-        self.assertGreaterEqual(starts[10] - starts[0], 0.99)
-        self.assertLess(starts[1], ends[0])
-        self.assertEqual(len(clients), 10)
+        self.assertEqual(redis.args, ("hok:camp:online:next", True, 334))
+        self.assertEqual(len(redis.reservations), 5)
+        for start, fourth in zip(redis.reservations, redis.reservations[3:]):
+            self.assertGreaterEqual(fourth - start, 1.0)
+        self.assertEqual(len(clients), 3)
         self.assertEqual(sum(c.reload_session.call_count for c in clients), 2)
         pool.close()
         for client in clients:

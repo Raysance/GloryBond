@@ -6,6 +6,7 @@ from glorybond.rendering import battle_cards as ui
 
 GREEN = "#10866e"
 BLUE = "#386baf"
+OUTPUT_WIDTH = 800
 TOP, TITLE, ROW, PAD = 156, 118, 144, 16
 MATCH_ROW = 124
 AVATAR_X, NAME_X, ICON_X = 124, 192, 1068
@@ -148,4 +149,6 @@ def render(matches, idle, steam, images, *, platform_icons, checked, friends_onl
         top = y + PAD + ui.GAP
     if notes:
         card.text(1120, top + 14, "  ·  ".join(notes), 28, ui.GREY, 470, "r")
-    return card.image.resize((ui.WIDTH, height + 8), Image.Resampling.LANCZOS)
+    # Keep shared layout coordinates and downsample directly to the QQ image size.
+    output_height = round(card.height * OUTPUT_WIDTH / ui.WIDTH)
+    return card.image.resize((OUTPUT_WIDTH, output_height), Image.Resampling.LANCZOS)
