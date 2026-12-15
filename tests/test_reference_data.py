@@ -19,16 +19,15 @@ MANIFEST = json.loads((ROOT / "resources/agent/reference_data/manifest.json").re
 
 def values():
     return {
-        "namenick": {"p1": "示例玩家74", "p2": "KK", "p3": "KK"},
-        "nameref": {"p1": ["甲", "Dog"], "p2": ["乙"]},
-        "qid": {"p1": 10001, "p2": 10002, "p3": 10002},
-        "userlist": {"p1": 20001},
-        "roleidlist": {"p1": 30001},
+        "players": {
+            "p1": dict(nickname="示例玩家74", aliases=["甲", "Dog"], qq_id=10001, user_id=20001, role_id=30001, ai_chat=True),
+            "p2": dict(nickname="KK", aliases=["乙"], qq_id=10002, ai_chat=True),
+            "p3": dict(nickname="KK", qq_id=10002, ai_chat=True),
+            "extra": dict(nickname="KK", user_id=20002, ai_chat=True),
+        },
         "steam_userlist": {"p1": 2000000128},
         "idname": {"游戏名": "p1"},
         "sameuser": {"p2": ["p2", "p3"]},
-        "extra_namenick": {"extra": "KK"},
-        "extra_useridlist": {"extra": 20002},
         "HeroList": {"112": "鲁班七号"},
         "HeroName_replacements": {"112": "卤蛋"},
         "ranklist": {"最强王者": 50, "荣耀王者": 50},
@@ -68,7 +67,7 @@ class ReferenceTests(unittest.TestCase):
 
     def test_game_bindings_include_extra_accounts_without_borrowing_related_ids(self):
         data = values()
-        data['extra_roleidlist'] = {'extra': 30002}
+        data['players']['extra']['role_id'] = 30002
         data['sameuser']['p1'] = ['p1', 'extra', 'p2']
         references = ReferenceData(MANIFEST, data, source='fixture')
         self.assertEqual(references.game_identity_rows(), [
@@ -77,11 +76,10 @@ class ReferenceTests(unittest.TestCase):
         ])
         for invalid in (True, 'abc', '3;SELECT 1', -1, 0, 2**63, [30002, 30003]):
             with self.subTest(invalid=invalid):
-                data['extra_roleidlist']['extra'] = invalid
+                data['players']['extra']['role_id'] = invalid
                 rows = ReferenceData(MANIFEST, data, source='fixture').game_identity_rows()
                 self.assertEqual([row['player_key'] for row in rows], ['p1'])
-        data['extra_roleidlist']['extra'] = 30002
-        data['roleidlist']['extra'] = 30003
+        data['players']['extra']['role_id'] = [30002, 30003]
         self.assertEqual(len(ReferenceData(MANIFEST, data, source='fixture').game_identity_rows()), 1)
 
     def test_collisions_and_account_relations_are_preserved(self):
@@ -104,7 +102,7 @@ class ReferenceTests(unittest.TestCase):
 
     def test_missing_qq_uses_main_account_and_exposes_binding_source(self):
         data = values()
-        data["qid"]["p3"] = None
+        data["players"]["p3"]["qq_id"] = None
         references = ReferenceData(MANIFEST, data, source="fixture")
         player = references.lookup(catalogs=["players"], terms=["p3"])["matches"][0]
         self.assertEqual(player["ids"]["qq"], ["10002"])
@@ -113,7 +111,7 @@ class ReferenceTests(unittest.TestCase):
         projected = next(item for item in context if item["player_key"] == "p3")
         self.assertEqual(projected["qq"], ["10002"])
         self.assertEqual(projected["id_sources"], {"qq": "p2"})
-        data["qid"]["p3"] = "10003"
+        data["players"]["p3"]["qq_id"] = "10003"
         explicit = ReferenceData(MANIFEST, data, source="fixture").lookup(
             catalogs=["players"], terms=["p3"])["matches"][0]
         self.assertEqual(explicit["ids"]["qq"], ["10003"])
@@ -147,7 +145,7 @@ class ReferenceTests(unittest.TestCase):
         self.assertEqual(second["next_offset"], None)
         self.assertEqual(len(first["matches"] + second["matches"]), 4)
         changed = values()
-        changed["namenick"]["p1"] = "新名"
+        changed["players"]["p1"]["nickname"] = "新名"
         self.assertNotEqual(
             ReferenceData(MANIFEST, changed, source="fixture").version,
             self.references.version,
@@ -171,7 +169,7 @@ class ReferenceTests(unittest.TestCase):
                 with patch.object(remote_worker, "db_connection") as connection:
                     before = remote_worker.reference_snapshot()
                     changed = values()
-                    changed["namenick"]["p1"] = "修改后"
+                    changed["players"]["p1"]["nickname"] = "修改后"
                     path.write_text(json.dumps(changed))
                     after = remote_worker.reference_snapshot()
                     self.assertNotEqual(

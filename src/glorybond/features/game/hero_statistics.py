@@ -22,9 +22,9 @@ def wzry_get_official(*args, **kwargs):
 def single_player_single_hero_process(username,heroid,heroname,this_season=True):
     from glorybond.time import time_r, time_delta, str_to_time
 
-    userid=(extra_useridlist | userlist)[username]
-    roleid=(extra_roleidlist | roleidlist)[username]
-    player_name = namenick.get(username, extra_namenick.get(username, username))
+    userid=userlist[username]
+    roleid=roleidlist[username]
+    player_name = namenick.get(username, username)
 
     res = wzry_get_official(reqtype="herostatistics", userid=userid, roleid=roleid, heroid=heroid)
 
@@ -98,8 +98,8 @@ def single_player_mult_hero_process(username, days=30, top_n=3, min_games=2, thi
     """Return the existing summary, or its structured facts for the two-image reply."""
     from glorybond.time import time_r, time_delta, str_to_time
 
-    userid = (extra_useridlist | userlist)[username]
-    player_name = namenick.get(username, extra_namenick.get(username, username))
+    userid = userlist[username]
+    player_name = namenick.get(username, username)
 
     end_date = time_r()
     if(this_season):
@@ -273,7 +273,8 @@ def mult_player_mult_hero_process(days=30, top_n=5, min_games=5, this_season=Fal
     hero_stats = {}
     total_games_all = 0
 
-    for realname, uid in userlist.items():
+    for realname in selected_players(userlist, "ranking"):
+        uid = userlist[realname]
         try:
             history, duration = fetch_history(userid=uid, start_date=start_date, end_date=end_date)
         except Exception:
@@ -354,7 +355,8 @@ def mult_player_single_hero_process(hero_id,hero_name, days=30, min_games=3, top
     map_counter = collections.Counter()
     total_games = 0
 
-    for realname, uid in userlist.items():
+    for realname in selected_players(userlist, "ranking"):
+        uid = userlist[realname]
         try:
             history, duration = fetch_history(userid=uid, start_date=start_date, end_date=end_date)
         except Exception:

@@ -280,3 +280,55 @@ player_client_secrets = {
 }
 
 from glorybond.accounts.rate import PLAYER_RATE_PREFIX as REDIS_KEY_PLAYER_CLIENT_RATE, AUTH_PREFIX as REDIS_KEY_ACCOUNT_AUTH_PREFIX
+
+
+from glorybond.config.players import ai_request, load_players, project_players
+
+players = load_players(varia)
+globals().update(project_players(players))
+
+
+def player_enabled(key, flag):
+    row = players.get(key)
+    return row is None or (row.get(flag) is True and (not ai_request.get() or row.get("ai_chat") is True))
+
+
+def selected_players(keys, flag):
+    selected, seen = [], set()
+    for key in keys:
+        if not player_enabled(key, flag):
+            continue
+        row = players.get(key)
+        pair = (str(row["user_id"]), str(row["role_id"])) if row else key
+        if pair not in seen:
+            seen.add(pair)
+            selected.append(key)
+    return selected
+
+
+def _player_revision():
+    stat = os.stat(config_path)
+    return stat.st_ino, stat.st_mtime_ns, stat.st_size
+
+
+_player_version = _player_revision()
+
+
+def reload_players():
+    """Called on the Bot event loop before dispatch. Preserve imported map references."""
+    global _player_version
+    version = _player_revision()
+    if version == _player_version:
+        return False
+    with open(config_path, encoding="utf-8") as source:
+        updated = load_players(yaml.safe_load(source)["StaticVariables"])
+    if updated == players:
+        _player_version = version
+        return False
+    for field, values in {**project_players(updated), "players": updated}.items():
+        target = globals()[field]
+        target.update(values)
+        for key in target.keys() - values.keys():
+            del target[key]
+    _player_version = version
+    return True

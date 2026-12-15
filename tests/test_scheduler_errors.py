@@ -114,6 +114,16 @@ class ArchiveErrorsTests(unittest.TestCase):
             collect.assert_not_called()
         return scope, fetch, write
 
+    def test_daily_export_selects_before_fetching(self):
+        settings = import_project_module("glorybond.config.settings")
+        rows = {"one": {"user_id": 1, "role_id": 101, "daily_export": True},
+                "two": {"user_id": 1, "role_id": 102, "daily_export": False}}
+        with patch.object(settings, "players", rows):
+            _, fetch, write = self.run_archive({"one": 1, "two": 1}, [{"key": "one"}])
+        self.assertEqual(fetch.call_count, 1)
+        self.assertEqual(fetch.call_args.kwargs["realname"], "one")
+        self.assertEqual(write.call_args.args[1], [{"key": "one"}])
+
     def test_recovered_failure_is_not_reported_or_duplicated_in_archive(self):
         scope, fetch, write = self.run_archive({"one": 1, "two": 2}, [TimeoutError(), {"key": "two"}, {"key": "one"}])
         scope["report_exception"].assert_not_called()

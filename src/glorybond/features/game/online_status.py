@@ -4,7 +4,7 @@ import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-from glorybond.config.settings import confs, data_root, player_client_config, roleidlist, steam_userlist, userlist
+from glorybond.config.settings import selected_players, confs, data_root, player_client_config, roleidlist, steam_userlist, userlist
 from glorybond.integrations import camp
 from glorybond.time import current_epoch_seconds, epoch_to_text
 
@@ -154,14 +154,16 @@ def _battle_group_key(state, identity):
     return ("player", *identity)
 
 
-def _client_online_report():
-    """Read the shared online snapshot, keeping only configured main players."""
+def _client_online_report(names=None):
+    """Read the shared online snapshot for the enabled roles."""
     from glorybond.features.game.player_client import _text
     from glorybond.time import elapsed_minutes_text
 
+    if names is None:
+        names = selected_players(userlist, 'online')
     bindings = player_client_config.get("players", {})
     allowed = {(str(bindings[key]["uid"]), str(bindings[key]["logic_world_id"])): bindings[key]
-               for key in userlist if key in bindings}
+               for key in names if key in bindings}
     if not allowed:
         return {"online_cnt": 0, "text": ""}
     snapshot = _zfunc_call("player_client_online_snapshot")
@@ -316,11 +318,12 @@ def online_process(*, use_client=None, with_image=False):
     steam_online_users = []
     traversal_errors = []
     client_message, client_failed = "", False
-    workers = (1 if use_client else len(userlist)) + len(steam_userlist)
+    names = selected_players(userlist, 'online')
+    workers = (1 if use_client else len(names)) + len(steam_userlist)
     with ThreadPoolExecutor(max_workers=max(1, workers)) as executor:
-        future_to_user = {executor.submit(_client_online_report): ("client", "player_client")} if use_client else {
+        future_to_user = {executor.submit(_client_online_report, names): ("client", "player_client")} if use_client else {
             executor.submit(process_user, realname): ("wzry", realname)
-            for realname in userlist
+            for realname in names
         }
         for realname, steam_id in steam_userlist.items():
             future_to_user[executor.submit(process_steam_user, steam_id)] = (

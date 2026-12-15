@@ -295,21 +295,21 @@ def fetch_history(userid=None, start_date=None, end_date=None, filter_official=T
     return histories, duration
 
 
-def latest_rank_star_before(user_id, before_date):
+def latest_rank_star_before(user_id, before_date, role_id):
     with _connect() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
                 """
                 SELECT star_after_game
                 FROM hok.battle_records
-                WHERE user_id = %s
+                WHERE user_id = %s AND role_id = %s
                   AND snapshot_date <= %s
                   AND map_type = 1
                   AND star_after_game IS NOT NULL
                 ORDER BY snapshot_date DESC, detail_index DESC
                 LIMIT 1
                 """,
-                (_as_int(user_id), _date_text(before_date)),
+                (_as_int(user_id), _as_int(role_id), _date_text(before_date)),
             )
             row = cursor.fetchone()
             return row["star_after_game"] if row else None
@@ -426,8 +426,7 @@ def upsert_personal_snapshot(snapshot_date, user_id, payload, source_path=None):
                     snapshot_date, user_id, target_role_id, invisible, is_gaming,
                     battle_count, payload, source_path, updated_at
                 ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, now())
-                ON CONFLICT (snapshot_date, user_id) DO UPDATE SET
-                    target_role_id = EXCLUDED.target_role_id,
+                ON CONFLICT (snapshot_date, user_id, target_role_id) DO UPDATE SET
                     invisible = EXCLUDED.invisible,
                     is_gaming = EXCLUDED.is_gaming,
                     battle_count = EXCLUDED.battle_count,
@@ -449,7 +448,7 @@ def upsert_personal_snapshot(snapshot_date, user_id, payload, source_path=None):
     return {"personal_snapshots": 1}
 
 
-def read_personal_snapshot(snapshot_date, user_id):
+def read_personal_snapshot(snapshot_date, user_id, role_id, *, allow_unassigned=False):
     with _connect() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -457,8 +456,11 @@ def read_personal_snapshot(snapshot_date, user_id):
                 SELECT payload
                 FROM hok.personal_snapshots
                 WHERE snapshot_date = %s AND user_id = %s
+                  AND (target_role_id = %s OR (%s AND target_role_id IS NULL))
+                ORDER BY target_role_id NULLS LAST
+                LIMIT 1
                 """,
-                (_date_text(snapshot_date), _as_int(user_id)),
+                (_date_text(snapshot_date), _as_int(user_id), _as_int(role_id), allow_unassigned),
             )
             row = cursor.fetchone()
             return row["payload"] if row else None

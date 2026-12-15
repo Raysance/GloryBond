@@ -7,7 +7,7 @@ from glorybond.agent.tools.reference_data import account_id_binding
 from glorybond.integrations import api as zapi
 from glorybond.storage import files as zfile
 from glorybond import time as ztime
-from glorybond.config.settings import confs, emoji_pmpt, extra_useridlist, namenick, nameref, qid, sameuser, userlist, roleidlist
+from glorybond.config.settings import player_enabled, confs, emoji_pmpt, namenick, nameref, qid, sameuser, userlist, roleidlist
 from glorybond.features.game.history_query import txt_contain
 
 
@@ -38,6 +38,7 @@ def resolve_chat_qq_ids(players=(), qq_ids=()):
     """Resolve exact player aliases; never interpret a game ID as a QQ filter."""
     resolved = []
     keys = set(qid) | set(namenick) | set(nameref) | set(userlist) | set(roleidlist)
+    keys = {name for name in keys if player_enabled(name, "ai_chat")}
     for player in players:
         label = str(player).strip().casefold()
         matches = [name for name in keys if label == str(name).casefold()]
@@ -134,12 +135,12 @@ def get_peak_alter_list(details, processed, reverse=1):
 
 
 def extract_name(from_text, precise=False):
+    # Match longer labels first so a nickname can be a prefix of another.
+    names = [(name, key) for key in userlist
+             for name in dict.fromkeys([key, namenick.get(key), *nameref.get(key, [])]) if name]
+    names.sort(key=lambda item: len(item[0]), reverse=True)
     for is_origin in (True, False):
-        for realname, nicknames in nameref.items():
-            for nickname in nicknames:
-                if txt_contain(nickname, from_text, precise, is_origin):
-                    return realname
-    for realname in extra_useridlist:
-        if txt_contain(realname, from_text, True, True):
-            return realname
+        for name, key in names:
+            if txt_contain(name, from_text, precise, is_origin):
+                return key
     return None

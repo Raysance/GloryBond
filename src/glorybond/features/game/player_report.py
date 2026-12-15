@@ -4,7 +4,7 @@ import re
 
 from glorybond import runtime as dmc
 from glorybond.storage.files import list_history_dates_descending, read_history_date, read_personal_history, web_history_json_path, write_daily_history_export, writerl
-from glorybond.config.settings import fin, namenick, roleidlist, serr, userlist
+from glorybond.config.settings import player_enabled, fin, namenick, roleidlist, serr, userlist
 
 
 def _zfunc_attr(name):
@@ -51,8 +51,15 @@ def single_process(received_message):
     last_battle_params = None
     matching_name = _zfunc_attr("extract_name")(received_message)
 
+    def is_target(row):
+        return (row.get("key") == matching_name
+                and str(row.get("id", userlist[matching_name])) == str(userlist[matching_name])
+                and (not row.get("roleid") or str(row["roleid"]) == str(roleidlist[matching_name])))
+
     if not matching_name:
-        message += "没有提到玩家名字哦"
+        return ["未能确定玩家，请使用唯一的玩家键查询。", [], False, None, None]
+    if not player_enabled(matching_name, "personal_report"):
+        return ["该玩家未开启个人战绩查询。", [], False, None, None]
     else:
         last_request = dmc.LastSingleRequestTime.get(matching_name, stamp_to_time(0))
         if calc_gap(time_r(), last_request) < 5:
@@ -75,7 +82,7 @@ def single_process(received_message):
             available_dates = set(list_history_dates_descending())
             histories = (read_history_date(traceback_date) or []) if traceback_date in available_dates else []
             gameinfo = next((history for history in histories
-                             if str(history.get("id")) == str(userlist[matching_name])), None)
+                             if is_target(history)), None)
             if gameinfo is None:
                 return [f"未收录【{namenick[matching_name]}】在 {traceback_date} 的战绩，暂时无法生成该日期的战报。",
                         [], False, None, roleidlist[matching_name]]
@@ -86,7 +93,9 @@ def single_process(received_message):
             try:
                 personal_payload = read_personal_history(
                     traceback_date,
-                    userlist[matching_name],
+                    userlist[matching_name], roleidlist[matching_name],
+                    unique_daily_entry={row.get("key") for row in histories
+                                        if str(row.get("id")) == str(userlist[matching_name])} == {matching_name},
                 )
                 if not personal_payload:
                     raise FileNotFoundError(
@@ -121,7 +130,7 @@ def single_process(received_message):
                         (
                             history
                             for history in histories
-                            if history["key"] == matching_name
+                            if is_target(history)
                         ),
                         None,
                     )
@@ -265,7 +274,7 @@ def single_process(received_message):
                         and {"KillCnt": "击杀", "DeadCnt": "死亡", "AssistCnt": "助攻"}.get(key) not in detail.get("DataMissing", [])
                     }
                 )
-            if ai_feedback:
+            if ai_feedback and player_enabled(matching_name, "ai_chat"):
                 message += _zfunc_attr("ai_parser")(
                     [str(ai_gameinfo), message, received_message],
                     "single_player",

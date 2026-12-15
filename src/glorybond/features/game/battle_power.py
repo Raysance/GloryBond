@@ -706,7 +706,8 @@ def find_pending_battle_power_candidate(days=7, excluded_gameseqs=None, start_da
     candidates = []
     seen = set()
     excluded_gameseqs = {str(item) for item in (excluded_gameseqs or set())}
-    for realname, details in history_data.items():
+    for realname in selected_players(history_data, "ranking"):
+        details = history_data[realname]
         roleid = roleidlist.get(realname)
         if not roleid:
             continue
@@ -834,7 +835,8 @@ def power_rank_process(days=7):
     rows = []
     columns = ["总局数", "我方底蕴", "对方底蕴", "个人底蕴/队友对手底蕴", "个人单人底蕴", "我方英雄梯度", "对方英雄梯度"]
     metric_keys = ["平均底蕴", "我方底蕴", "对方底蕴", "个人底蕴/队友对手底蕴", "个人单人底蕴", "我方英雄梯度", "对方英雄梯度"]
-    for realname, details in history_data.items():
+    for realname in selected_players(history_data, "ranking"):
+        details = history_data[realname]
         roleid = roleidlist.get(realname)
         if not roleid:
             continue

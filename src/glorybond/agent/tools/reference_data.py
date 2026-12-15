@@ -36,6 +36,21 @@ def account_id_binding(key, identifiers, sameuser):
     return [], None
 
 
+def _visible_sources(values):
+    # This module is also executed as a standalone worker on the console host.
+    players = values.get("players", {})
+    visible = {k: row for k, row in players.items() if row.get("ai_chat") is True}
+    hidden = players.keys() - visible.keys()
+    sources = dict(values)
+    for name, field in (("userlist", "user_id"), ("roleidlist", "role_id"), ("qid", "qq_id"),
+                        ("namenick", "nickname"), ("nameref", "aliases")):
+        sources[name] = {k: row[field] for k, row in visible.items() if row.get(field) is not None}
+    sources["steam_userlist"] = {k: v for k, v in values.get("steam_userlist", {}).items() if k not in hidden}
+    sources["sameuser"] = {key: [k for k in group if k not in hidden]
+                           for key, group in values.get("sameuser", {}).items() if key not in hidden}
+    return sources
+
+
 class ReferenceData:
     """Build records using only explicitly declared source fields.
 
@@ -45,6 +60,9 @@ class ReferenceData:
 
     def __init__(self, manifest, values, *, source):
         self.source = source
+        self._hidden = [{"player_key": key, "user_id": row["user_id"], "role_id": row["role_id"], "ai_chat": False}
+                        for key, row in values.get("players", {}).items() if row.get("ai_chat") is not True]
+        values = _visible_sources(values)
         self.catalogs = {}
         for spec in manifest["catalogs"]:
             records = self._build(spec, values)
@@ -151,6 +169,10 @@ class ReferenceData:
                 if row["user_id"] is not None or row["role_id"] is not None:
                     rows.append(row)
         return rows
+
+    def game_scope(self):
+        """Private SQL input. Hidden roles still disambiguate partial identifiers."""
+        return [{**row, "ai_chat": True} for row in self.game_identity_rows()] + self._hidden
 
     def directory(self):
         return {

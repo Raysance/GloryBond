@@ -27,6 +27,7 @@ def get_daily_representative_battle(target_date=None, candidates_only=False):
     from glorybond.features import facade as _zfunc
     from glorybond.time import time_sul
     from glorybond.storage.files import read_history_date
+    from glorybond.config.settings import player_enabled
     from glorybond.features.game.representative import ranking_key
     from glorybond.features.game.representative import score_candidate
     from glorybond.features.game.representative import validate_candidate
@@ -52,6 +53,8 @@ def get_daily_representative_battle(target_date=None, candidates_only=False):
 
     for player_data in gameinfo:
         realname = player_data.get("key")
+        if not player_enabled(realname, "ranking"):
+            continue
         nick = player_data.get("nickname", realname)
         details = player_data.get("details", [])
         roleid = player_data.get("roleid")
@@ -153,7 +156,7 @@ def get_daily_representative_battle(target_date=None, candidates_only=False):
 
     best_btl["AiCommentary"] = None
     try:
-        enriched = _zfunc.ai_parser([match_info], "best_battle")
+        enriched = _zfunc.ai_parser([match_info], "best_battle") if player_enabled(best_btl["realname"], "ai_chat") else None
         if enriched and "Error" not in enriched:
             best_btl["AiCommentary"] = enriched
     except Exception:

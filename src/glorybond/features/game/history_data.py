@@ -45,7 +45,7 @@ def _fetch_json_fallback(userid, start_date, end_date, filter_official):
         game_details = {
             name: details
             for name, details in game_details.items()
-            if userid == userlist[name]
+            if userid == userlist.get(name)
         }
     return game_details, duration
 

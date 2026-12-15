@@ -128,8 +128,7 @@ class BattleCardTests(unittest.TestCase):
         self.assertEqual(UI.Column.from_values([10, 10]).intensity(10), .5)
 
     def test_registration_uses_ids_only_and_avatars_show_names_only_as_a_fallback(self):
-        with patch.multiple(UI.settings, userlist={"a": 4}, extra_useridlist={"c": 18},
-                            roleidlist={"d": 77}, extra_roleidlist={"b": "88"}):
+        with patch.multiple(UI.settings, userlist={"a": 4, "c": 18}, roleidlist={"d": 77, "b": "88"}):
             card = UI.Card(600)
         for identity in ({"userId": "4"}, {"userId": 18}, {"roleId": "77"}, {"roleId": 88}):
             self.assertTrue(card.is_member(identity))

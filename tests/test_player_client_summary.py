@@ -36,7 +36,7 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.player = {"uid": 7, "logic_world_id": 8, "fake_description_id": 9}
         values = {"player_client_config": {**STATIC.player_client_config, "enabled": True, "players": {"alice": self.player}},
-                  "namenick": {"alice": "甲"}, "extra_namenick": {}, "nameref": {"alice": ["甲", "ali"]},
+                  "namenick": {"alice": "甲"}, "nameref": {"alice": ["甲", "ali"]},
                   "qid": {"alice": "1"}, "HeroList": {"106": "小乔"}, "HeroName_replacements": {}}
         for name, value in values.items():
             p = patch.object(STATIC, name, value)

@@ -1215,6 +1215,24 @@ async def agent_recent_group_messages(group_id, count):
     return result["messages"][-count:]
 
 
+def _player_catalog():
+    from glorybond.apps.qq.agent.business_functions import build_hok_function_catalog
+
+    visible = selected_players(userlist, "ai_chat")
+    personal = selected_players(visible, "personal_report")
+    return build_hok_function_catalog(
+        globals(), player_keys=tuple(personal), online_keys=tuple(selected_players(visible, "online")),
+        player_aliases={k: nameref.get(k, []) for k in personal},
+        steam_player_keys=tuple(k for k in steam_userlist if player_enabled(k, "ai_chat")),
+        policy=confs.get("QQAgent", {}).get("business_functions"))
+
+
+def refresh_player_config():
+    if reload_players() and dmc.qq_agent_service is not None:
+        # The registered tools keep a reference to the catalog object.
+        dmc.qq_agent_service.business_functions.functions = _player_catalog().functions
+
+
 async def agent_runtime_start():
     """Bind QQ IO to the shared, externally maintained ReAct runtime."""
     from glorybond.agent.function_calls import assert_outside_function
@@ -1249,13 +1267,11 @@ async def agent_runtime_start():
         return await asyncio.to_thread(store_agent_artifact, identifier, raw)
 
     def format_text(text):
-        names = {player: namenick.get(player) or "该玩家" for player in dict.fromkeys([*namenick, *qid, *userlist, *roleidlist])}
+        names = {player: namenick.get(player) or "该玩家" for player in selected_players(userlist, "ai_chat")}
         identities = {str(identity): names[player] for mapping in (qid, userlist, roleidlist)
-                      for player, identity in mapping.items() if identity}
+                      for player, identity in mapping.items() if identity and player in names}
         return format_chat_reply(normalize_qq_text(text), player_names=names,
-                                 identity_names=identities, aliases=[a for values in nameref.values() for a in values])
-
-    from glorybond.apps.qq.agent.business_functions import build_hok_function_catalog
+                                 identity_names=identities, aliases=[a for key in names for a in nameref.get(key, [])])
 
     async def load_business_image(path, identifier):
         from glorybond.storage.files import store_business_agent_image
@@ -1269,9 +1285,7 @@ async def agent_runtime_start():
                              bot_avatar_setter=agent_set_bot_avatar,
                              generated_image_reader=agent_read_generated_image,
                              private_message_sender=agent_send_group_member_private_message,
-                             business_functions=build_hok_function_catalog(globals(), player_keys=tuple(userlist), player_aliases=nameref,
-                                 steam_player_keys=tuple(steam_userlist),
-                                 policy=config.get("business_functions")),
+                             business_functions=_player_catalog(),
                              business_image_loader=load_business_image, webpage_proxy_url=clash_proxy_url,
                              automation_operation=agent_automation_operation,
                              automation_media_storer=store_automation_media,

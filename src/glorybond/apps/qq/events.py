@@ -33,7 +33,9 @@ def get_validated_name(event):
 @_all_messages.handle()
 async def handle_all_messages(event: MessageEvent):
     from glorybond.storage.files import refresh_login_credentials
+    from glorybond.features.facade import refresh_player_config
     refresh_login_credentials()
+    refresh_player_config()
     await capture_group_message(event)
 
 # EVENT
@@ -526,7 +528,7 @@ async def f_atall(bot,event):
     #     at_msg+=MessageSegment.at(str(id))
     # await _atall.send(at_msg)
     try:
-        urge_msg = await asyncio.to_thread(ai_parser, [current_datetime_text(), str(namenick), dmc.today_news], "urge_game")
+        urge_msg = await asyncio.to_thread(ai_parser, [current_datetime_text(), str({k: n for k, n in namenick.items() if player_enabled(k, "ai_chat")}), dmc.today_news], "urge_game")
         add_msg(urge_msg, event=event)
     except Exception as error:
         report_exception(error, operation='游戏邀请', event=event)

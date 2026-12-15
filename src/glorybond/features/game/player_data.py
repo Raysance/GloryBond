@@ -114,7 +114,7 @@ def _combined_battle_list(realname, userid, roleid, target_date):
         if not collection.get("entertainment_received"):
             runtime.log_message("BATTLE_CLIENT_ENTERTAINMENT_NOT_RECEIVED")
     # Retain previously saved records when either provider is unavailable or has a bounded window.
-    previous = zfile.read_personal_history(str(target_date), userid) or {}
+    previous = zfile.read_personal_history(str(target_date), userid, roleid) or {}
     saved = previous.get("btlist", {}).get("list", [])
     client_unavailable = enabled and (client is None or not client.get("collection", {}).get("entertainment_received"))
     if client_unavailable:
@@ -188,7 +188,7 @@ def _wzry_data_impl(realname, savepath, target_userid, target_roleid, target_dat
         else:
             yesterday_sul = ztime.time_delta(ztime.time_sul(), -1)
         try:
-            database_star = zdb.latest_rank_star_before(target_id, yesterday_sul.strftime("%Y-%m-%d"))
+            database_star = zdb.latest_rank_star_before(target_id, yesterday_sul.strftime("%Y-%m-%d"), roleid)
             if database_star is not None:
                 return database_star
         except Exception as exc:
@@ -201,7 +201,8 @@ def _wzry_data_impl(realname, savepath, target_userid, target_roleid, target_dat
             if history_date > yesterday_sul.strftime("%Y-%m-%d"):
                 continue
             for player in zfile.read_history_date(history_date):
-                if int(player["id"]) != int(target_id):
+                if (int(player["id"]) != int(target_id) or player.get("key") != realname
+                        or str(player.get("roleid", roleid)) != str(roleid)):
                     continue
                 for detail in player["details"][::-1]:
                     if detail["MapType"] == 1 and detail.get("StarAfterGame", -1) >= 0:
@@ -222,7 +223,7 @@ def _wzry_data_impl(realname, savepath, target_userid, target_roleid, target_dat
         profile_available = False
         if "sourceWarnings" not in btlist_data:
             raise
-        previous = zfile.read_personal_history(str(target_date_obj), userid) or {}
+        previous = zfile.read_personal_history(str(target_date_obj), userid, roleid) or {}
         profile_data = previous.get("profile")
         if not profile_data:
             profile_data = {"roleList": [{"roleId": roleid, "roleName": "昵称未收录"}],
@@ -355,7 +356,7 @@ def _wzry_data_impl(realname, savepath, target_userid, target_roleid, target_dat
     else:
         unaccessible_battles=runtime.export_btldetail(today_details,roleid)
     enrich_battle_list_skills_from_cache(res, roleid)
-    archive_path = zfile.personal_history_path(str(target_date_obj), userid)
+    archive_path = zfile.personal_history_path(str(target_date_obj), userid, roleid)
     if savepath != archive_path:
         zfile.writerl(archive_path, res)
     if savepath:
@@ -410,7 +411,7 @@ def dump_specific_user(userid, roleid, target_date):
     # 获取真正的realname (key)
     realname = "unknown"
     for k, v in _runtime().userlist.items():
-        if v == userid:
+        if str(v) == str(userid) and str(_runtime().roleidlist.get(k)) == str(roleid):
             realname = k
             break
     
@@ -418,7 +419,7 @@ def dump_specific_user(userid, roleid, target_date):
     try:
         data = _runtime().wzry_data(
             realname=realname, 
-            savepath=zfile.personal_history_path(target_date, userid),
+            savepath=zfile.personal_history_path(target_date, userid, roleid),
             target_userid=userid,
             target_roleid=roleid,
             target_date=target_date

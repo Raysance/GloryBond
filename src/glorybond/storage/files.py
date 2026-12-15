@@ -349,13 +349,18 @@ def daily_history_path(target_date):
     return os.path.join(data_root, "history", f"{target_date}.json")
 
 
-def personal_history_path(target_date, userid):
+def _shared_camp_user(userid):
+    return sum(str(value) == str(userid) for value in userlist.values()) > 1
+
+
+def personal_history_path(target_date, userid, roleid=None):
+    suffix = f"-{roleid}" if roleid and _shared_camp_user(userid) else ""
     return os.path.join(
         data_root,
         "history",
         "personal",
         str(target_date),
-        f"{userid}.json",
+        f"{userid}{suffix}.json",
     )
 
 
@@ -461,12 +466,13 @@ def read_battle_detail(gameseq):
     return readerl(os.path.join(data_root, "history", "battles", f"{gameseq}.json"))
 
 
-def read_personal_history(target_date, userid):
-    """Read a personal snapshot from PostgreSQL, with JSON archive fallback."""
+def read_personal_history(target_date, userid, roleid, *, unique_daily_entry=False):
+    """Use an unlabelled snapshot only if account or dated archive identifies one player."""
+    allow_unassigned = unique_daily_entry or not _shared_camp_user(userid)
     try:
         from glorybond.storage.database import read_personal_snapshot
 
-        database_payload = read_personal_snapshot(target_date, userid)
+        database_payload = read_personal_snapshot(target_date, userid, roleid, allow_unassigned=allow_unassigned)
         if database_payload:
             return database_payload
     except Exception as exc:
@@ -474,7 +480,20 @@ def read_personal_history(target_date, userid):
             f"POSTGRES_PERSONAL_READ_FALLBACK: date={target_date} userid={userid} error={repr(exc)}",
             logging.WARNING,
         )
-    return readerl(os.path.join(data_root, "history", "personal", str(target_date), f"{userid}.json"))
+    return _personal_archive(target_date, userid, roleid, allow_unassigned=allow_unassigned)
+
+
+def _personal_archive(target_date, userid, roleid, *, allow_unassigned=False):
+    directory = os.path.join(data_root, "history", "personal", str(target_date))
+    for filename in (f"{userid}-{roleid}.json", f"{userid}.json"):
+        payload = readerl(os.path.join(directory, filename))
+        if not isinstance(payload, dict):
+            continue
+        profile = payload.get("profile") or {}
+        recorded = profile.get("targetRoleId")
+        if str(recorded) == str(roleid) or (recorded is None and allow_unassigned):
+            return payload
+    return None
 
 
 def read_latest_client_history(target_date, userid, roleid):
@@ -494,7 +513,7 @@ def read_latest_client_history(target_date, userid, roleid):
     for date in sorted(os.listdir(directory), reverse=True):
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date) or date > str(target_date):
             continue
-        payload = readerl(os.path.join(directory, date, f"{userid}.json"))
+        payload = _personal_archive(date, userid, roleid)
         if not isinstance(payload, dict):
             continue
         profile = payload.get("profile") or {}
@@ -639,7 +658,7 @@ def classify_postgres_archive_path(filepath):
     match = re.fullmatch(r"data/history/battles/(-?\d+)\.json", relative_path)
     if match:
         return {"kind": "battle", "game_seq": match.group(1), "source_path": relative_path}
-    match = re.fullmatch(r"data/history/personal/(\d{4}-\d{2}-\d{2})/(\d+)\.json", relative_path)
+    match = re.fullmatch(r"data/history/personal/(\d{4}-\d{2}-\d{2})/(\d+)(?:-\d+)?\.json", relative_path)
     if match:
         return {
             "kind": "personal",

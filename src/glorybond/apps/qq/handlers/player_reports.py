@@ -50,10 +50,10 @@ async def ranking_reply(event):
 
 
 async def single_summary_reply(event):
-    from glorybond.features.facade import qid2nick, single_process
+    from glorybond.features.facade import qid2nick, qid2realname, single_process
 
     user_id = event.get_user_id()
-    message = event.get_plaintext().replace("我", qid2nick(user_id))
+    message = event.get_plaintext().replace("我", qid2realname(user_id) or qid2nick(user_id))
     result = await asyncio.to_thread(single_process, message)
     if not result:
         return None

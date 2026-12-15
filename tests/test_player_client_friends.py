@@ -29,7 +29,7 @@ class FriendCommandTests(unittest.IsolatedAsyncioTestCase):
         self.settings = {**STATIC.player_client_config, "enabled": True, "players": {
             "alice": {"uid": 7, "logic_world_id": 8, "fake_description_id": 9}}}
         for field, value in {"player_client_config": self.settings, "qid": {"alice": "1"},
-                             "namenick": {"alice": "甲"}, "extra_namenick": {},
+                             "namenick": {"alice": "甲"},
                              "nameref": {"alice": ["甲", "ali"]}}.items():
             patcher = patch.object(STATIC, field, value)
             patcher.start()

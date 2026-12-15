@@ -34,9 +34,7 @@ class BattleDetailBusinessTests(unittest.TestCase):
     def test_battle_detail_keeps_link_image_and_related_player_text(self):
         originals = {
             "userlist": BATTLE_DETAIL.userlist,
-            "extra_useridlist": BATTLE_DETAIL.extra_useridlist,
             "namenick": BATTLE_DETAIL.namenick,
-            "extra_namenick": BATTLE_DETAIL.extra_namenick,
             "fetch": ZFUNC.fetch_battle,
             "check": ZFUNC.check_btl_official_with_matching,
             "contribution": ZFUNC.calculate_battle_contribution_factor,
@@ -48,9 +46,7 @@ class BattleDetailBusinessTests(unittest.TestCase):
             "generator": GEN_BATTLE.generate_battle_ui_image,
         }
         BATTLE_DETAIL.userlist = {"alice": 1, "bob": 2}
-        BATTLE_DETAIL.extra_useridlist = {}
         BATTLE_DETAIL.namenick = {"alice": "Alice", "bob": "Bob"}
-        BATTLE_DETAIL.extra_namenick = {}
         battle = {
             "head": {
                 "mapName": "排位赛",
@@ -98,9 +94,7 @@ class BattleDetailBusinessTests(unittest.TestCase):
             )
         finally:
             BATTLE_DETAIL.userlist = originals["userlist"]
-            BATTLE_DETAIL.extra_useridlist = originals["extra_useridlist"]
             BATTLE_DETAIL.namenick = originals["namenick"]
-            BATTLE_DETAIL.extra_namenick = originals["extra_namenick"]
             ZFUNC.fetch_battle = originals["fetch"]
             ZFUNC.check_btl_official_with_matching = originals["check"]
             ZFUNC.calculate_battle_contribution_factor = originals["contribution"]

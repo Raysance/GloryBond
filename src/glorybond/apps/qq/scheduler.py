@@ -139,6 +139,8 @@ def load_yesterday(imple_type=0):
     id="dump_today",
 )
 async def dump_today():
+    from glorybond.features.facade import refresh_player_config
+    refresh_player_config()
     results = await asyncio.gather(asyncio.to_thread(_dump_today_impl), steam_daily_snapshots(),
                                    return_exceptions=True)
     for result in results:
@@ -156,13 +158,17 @@ def _dump_today_impl():
     log_message("DUMPBEGIN "+dump_date+".json")
     gameinfo = []
     failures = {}
-    pending = list(userlist)
+    from glorybond.config.settings import roleidlist, selected_players
+    pending = selected_players(userlist, "daily_export")
+    if not pending:
+        log_message("DUMPEND no eligible players")
+        return
     for attempt in range(3):
         for key in pending:
             try:
                 gameinfo.append(wzry_data(
                     realname=key, target_date=dump_date,
-                    savepath=personal_history_path(dump_date, userlist[key]),
+                    savepath=personal_history_path(dump_date, userlist[key], roleidlist.get(key)),
                 ))
                 failures.pop(key, None)
                 time.sleep(0.3)

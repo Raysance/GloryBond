@@ -19,14 +19,20 @@ def _image_text(value):
     return FunctionOutput(text=value[1] or "", images=[value[0]] if value[0] else [])
 
 
-def build_hok_function_catalog(functions, *, player_keys, player_aliases=None, steam_player_keys=(), policy=None):
+def build_hok_function_catalog(functions, *, player_keys, player_aliases=None, online_keys=None, steam_player_keys=(), policy=None):
     """functions is a trusted application namespace, never a model argument."""
+    from glorybond.config.players import ai_request
     policy = dict(policy or {})
     player_aliases = player_aliases or {}
     catalog = FunctionCatalog(**{key: policy[key] for key in
         ("max_calls", "timeout_seconds", "max_result_chars") if key in policy})
-    player_type = Literal[tuple(sorted(set(player_keys)))] if player_keys else str
-    player_field = (player_type, Field(description="权威参考目录中的 player_key，不接受昵称、QQ或猜测的玩家键"))
+    online_keys = player_keys if online_keys is None else online_keys
+
+    def key_field(keys):
+        return (Literal[tuple(sorted(set(keys)))] if keys else str,
+                Field(description="权威参考目录中的 player_key，不接受昵称、QQ或猜测的玩家键"))
+
+    player_field = key_field(player_keys)
     days = (int, Field(default=30, ge=1, le=366, strict=True))
     top = (int, Field(default=5, ge=1, le=20, strict=True))
     minimum = (int, Field(default=2, ge=1, le=1000, strict=True))
@@ -40,9 +46,18 @@ def build_hok_function_catalog(functions, *, player_keys, player_aliases=None, s
 
         def handler(args, ctx):
             values = args.model_dump()
-            if bind:
-                values = bind(values, ctx)
-            return project(function(**values))
+            token = ai_request.set(True)
+            try:
+                allowed = {"steam_playtime_process": steam_player_keys,
+                           "player_status_process": online_keys}.get(name, player_keys)
+                for field in ("player", "username", "realname"):
+                    if field in values and values[field] not in allowed:
+                        raise ValueError("该玩家未开放 AI 查询")
+                if bind:
+                    values = bind(values, ctx)
+                return project(function(**values))
+            finally:
+                ai_request.reset(token)
 
         catalog.register(name=name, description=description, category=category,
                          args_model=model, handler=handler)
@@ -71,7 +86,7 @@ def build_hok_function_catalog(functions, *, player_keys, player_aliases=None, s
             if isinstance(value, tuple) else str(value)))
     add("player_status_process", "查询指定登记玩家的王者当前在线/游戏状态和上次离线时间（上次下线，营地资料）；"
         "不提供上次登录时间，不能据此断言多久没上线；缺失字段保持未知", "players",
-        {"realname": player_field}, project=lambda value: FunctionOutput(text=value["text"], data=value["data"]))
+        {"realname": key_field(online_keys)}, project=lambda value: FunctionOutput(text=value["text"], data=value["data"]))
     add("peak_rank_process", "查询本地历史巅峰排名，返回各玩家最近记录", "rankings")
     add("single_process", "查询指定玩家当天或前若干天的单日战报，不生成额外AI点评", "players",
         {"player": player_field, "days_ago": (int, Field(default=0, ge=0, le=366, strict=True))},

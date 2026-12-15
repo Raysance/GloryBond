@@ -131,3 +131,87 @@ def load_shared_config(
             from glorybond.accounts.store import apply_credentials
             apply_credentials(config, current)
     return config
+
+
+class StaleRoster(ValueError):
+    pass
+
+
+def _roster_snapshot(content):
+    import hashlib
+    from glorybond.config.players import load_players
+
+    static = yaml.safe_load(content)["StaticVariables"]
+    rows = load_players(static)
+    # JS numbers cannot represent all game identifiers exactly.
+    return {"revision": hashlib.sha256(content).hexdigest(),
+            "players": {key: {**row, **{field: str(row.get(field) or "")
+                                        for field in ("user_id", "role_id", "qq_id")}}
+                        for key, row in rows.items()}}
+
+
+def read_roster(runtime=RUNTIME):
+    return _roster_snapshot(runtime.config_file.read_bytes())
+
+
+def _roster_yaml(content, rows):
+    """Replace only the roster. Never serialize the environment-enriched runtime view."""
+    text = content.decode("utf-8")
+    expected = yaml.safe_load(text)
+    static = expected["StaticVariables"]
+    static["players"] = rows
+    tree = yaml.compose(text, Loader=yaml.SafeLoader)
+    section = next(value for key, value in tree.value if key.value == "StaticVariables")
+    lines = text.splitlines(keepends=True)
+    replacement = yaml.safe_dump({"players": rows}, sort_keys=False, allow_unicode=True, width=1000)
+    key, value = next((k, v) for k, v in section.value if k.value == "players")
+    if section.flow_style:
+        raise ValueError("请使用分行格式配置 StaticVariables")
+    end = value.end_mark
+    last = end.line + int(bool(text[end.index - end.column:end.index].strip()))
+    lines[key.start_mark.line:last] = [" " * key.start_mark.column + line
+                                      for line in replacement.splitlines(keepends=True)]
+    result = "".join(lines).encode()
+    if yaml.safe_load(result) != expected:
+        raise ValueError("配置校验失败，已保留原文件")
+    return result
+
+
+def save_roster(revision, changes, runtime=RUNTIME):
+    import fcntl
+    import tempfile
+    from glorybond.config.players import validate_players
+
+    if not isinstance(changes, list) or not changes:
+        raise ValueError("没有提交修改")
+    path = runtime.config_file
+    with path.with_name(".players.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        original = path.read_bytes()
+        snapshot = _roster_snapshot(original)
+        if revision != snapshot["revision"]:
+            raise StaleRoster("配置已有更新，请刷新页面后再编辑")
+        rows = snapshot["players"]
+        for change in changes:
+            if not isinstance(change, dict) or not isinstance(change.get("key"), str):
+                raise ValueError("修改格式错误")
+            key, op = change["key"], change.get("op")
+            if op == "delete" and key in rows:
+                del rows[key]
+            elif (op == "add" and key not in rows) or (op == "edit" and key in rows):
+                rows[key] = change.get("data")
+            else:
+                raise ValueError("玩家键重复、已不存在或操作无效")
+        result = _roster_yaml(original, validate_players(rows))
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temp:
+            temp_path = Path(temp.name)
+            try:
+                temp.write(result)
+                temp.flush()
+                os.fsync(temp.fileno())
+                if path.read_bytes() != original:
+                    raise StaleRoster("配置已有更新，请刷新页面后再编辑")
+                os.replace(temp_path, path)
+            finally:
+                temp_path.unlink(missing_ok=True)
+        return _roster_snapshot(result)

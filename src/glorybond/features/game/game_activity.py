@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from glorybond.integrations import api as zapi
 from glorybond.storage import files as zfile
 from glorybond import time as ztime
+from glorybond.config.settings import selected_players
 
 
 def _runtime():
@@ -16,7 +17,7 @@ def _runtime():
 def recentgames_process(realname):
     runtime = _runtime()
     display_name = runtime.namenick.get(realname, realname)
-    rows, _ = _gametime_rows(14)
+    rows, _ = _gametime_rows(14, individual=realname)
     player = next((row for row in rows if row["realname"] == realname), None)
     total_hours = player["total"] if player else 0.0
     all_hours = sum(row["total"] for row in rows)
@@ -71,28 +72,31 @@ def _sorted_games(rows, all_games):
     return (["王者荣耀"] if "王者荣耀" in all_games else []) + other_games
 
 
-def _gametime_rows(days):
+def _gametime_rows(days, *, individual=None):
     """Collect both sources once, keeping full precision for totals and shares."""
     runtime = _runtime()
     end_date = ztime.time_r()
     start_date = ztime.time_delta(end_date, -days)
+    ranked = set(selected_players(runtime.userlist, "ranking"))
+    if individual in runtime.userlist:
+        ranked.add(individual)
     steam_games = _steam_games_by_player(
         runtime.confs.get("Steam", {}).get("api_key"),
         runtime.steam_userlist,
     )
     history, _ = runtime.fetch_history(
         start_date=start_date, end_date=end_date, filter_official=False,
-    ) if runtime.userlist else ({}, 0)
+    ) if ranked else ({}, 0)
 
     raw_rows = []
     all_games = set()
-    realnames = sorted(set(runtime.userlist) | set(runtime.steam_userlist))
+    realnames = sorted(ranked | set(runtime.steam_userlist))
     for realname in realnames:
         per_game = {}
         wzry_hours = sum(
             detail.get("Duration_Second", 0)
             for detail in history.get(realname, [])
-        ) / 3600.0 if runtime.userlist.get(realname) else 0.0
+        ) / 3600.0 if realname in ranked else 0.0
         if wzry_hours > 0:
             per_game["王者荣耀"] = wzry_hours
         steam_hours = 0.0

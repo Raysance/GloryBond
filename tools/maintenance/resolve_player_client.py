@@ -48,7 +48,7 @@ def main():
         import redis
         dynamic.redis_deamon = redis.Redis(host='127.0.0.1', port=args.redis_port, db=0,
                                           socket_timeout=5, socket_connect_timeout=5)
-    roles = {**static.confs['StaticVariables']['roleidlist'], **static.confs['StaticVariables']['extra_roleidlist']}
+    roles = dict(static.roleidlist)
     if args.players:
         unknown = set(args.players) - roles.keys()
         if unknown:

@@ -42,10 +42,9 @@ def history_report(**options):
 
 class HistoryModelTests(unittest.TestCase):
     def test_explicit_alternate_account_reads_its_own_history_and_camp_role(self):
-        with patch.object(BUSINESS, "userlist", {"alice": 11}), \
-             patch.object(BUSINESS, "extra_useridlist", {"alt": 22}), \
-             patch.object(BUSINESS, "extra_roleidlist", {"alt": 222}), \
-             patch.object(BUSINESS, "extra_namenick", {"alt": "小号"}), \
+        with patch.object(BUSINESS, "userlist", {"alice": 11, "alt": 22}), \
+             patch.object(BUSINESS, "roleidlist", {"alt": 222}), \
+             patch.object(BUSINESS, "namenick", {"alt": "小号"}), \
              patch.object(BUSINESS, "fetch_history", return_value=({"alt": games()}, 0)) as fetch, \
              patch.object(BUSINESS, "wzry_get_official", return_value={}) as official:
             report = BUSINESS.single_player_mult_hero_process("alt", as_report=True)

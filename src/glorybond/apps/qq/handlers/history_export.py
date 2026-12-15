@@ -2,7 +2,7 @@
 
 import asyncio
 
-from glorybond.config.settings import roleidlist, userlist
+from glorybond.config.settings import roleidlist, selected_players, userlist
 
 
 def parse_export_command(raw_message):
@@ -29,7 +29,8 @@ async def export_history_replies(raw_message, *, on_error=None):
         replies = [f"开始导出所有用户数据: {target_date}"]
         inaccessible = []
         try:
-            for name, userid in userlist.items():
+            for name in selected_players(userlist, "daily_export"):
+                userid = userlist[name]
                 roleid = roleidlist.get(name)
                 if roleid is None:
                     continue

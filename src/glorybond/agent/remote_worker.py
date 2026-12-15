@@ -325,7 +325,7 @@ def trusted_scope(principal, requested_group=None):
 
 def configured_players_sql(rows):
     """Embed trusted configuration as typed AST literals, never SQL fragments."""
-    columns = {"player_key": "text", "user_id": "bigint", "role_id": "bigint"}
+    columns = {"player_key": "text", "user_id": "bigint", "role_id": "bigint", "ai_chat": "boolean"}
     selects = [exp.select(*[
         exp.alias_(exp.cast(exp.convert(row[name]), kind), name)
         for name, kind in columns.items()
@@ -385,10 +385,10 @@ def expand_semantic_views(sql, query_scope=None, player_bindings=None):
         "chat_player_battles", "chat_player_equipment", "chat_player_battle_roster", "chat_player_battle_source"
     } for table in tree.find_all(exp.Table))
     definitions = dict(CONTEXT["definitions"])
-    if "chat_configured_players" in definitions:
+    if "chat_player_registry" in definitions:
         if player_bindings is None:
-            player_bindings = reference_data().game_identity_rows()
-        definitions["chat_configured_players"] = configured_players_sql(player_bindings)
+            player_bindings = reference_data().game_scope()
+        definitions["chat_player_registry"] = configured_players_sql(player_bindings)
 
     def narrow_players(view, selections):
         if selections and all(selection is not None for selection in selections):
@@ -512,8 +512,8 @@ def analyze(args, *, row_transform=None):
         )
     scope = trusted_scope(args["principal"], args.get("group_id")) if domain == "chat" else None
     references = (reference_data() if domain in {"game", "power"}
-                  and "chat_configured_players" in CONTEXT.get("definitions", {}) else None)
-    player_bindings = references.game_identity_rows() if references is not None else None
+                  and "chat_player_registry" in CONTEXT.get("definitions", {}) else None)
+    player_bindings = references.game_scope() if references is not None else None
     results = []
     limits = CONTEXT["cfg"].get("AgentSQL", {})
     row_limit = min(500, limits.get("max_rows", 200))

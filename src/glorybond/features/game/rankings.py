@@ -4,7 +4,7 @@ import json
 
 from glorybond.storage import files as zfile
 from glorybond.storage.files import write_daily_history_export
-from glorybond.config.settings import namenick, roleidlist, this_season_start_date, userlist
+from glorybond.config.settings import selected_players, namenick, roleidlist, this_season_start_date, userlist
 
 
 def _zfunc_attr(name):
@@ -56,9 +56,7 @@ def format_traversal_error_report(title, errors):
 
 
 def peak_rank_process(player_names=None):
-    requested_names = set(
-        player_names if player_names is not None else userlist.keys()
-    )
+    requested_names = set(selected_players(player_names if player_names is not None else userlist, "ranking"))
     latest_records = {}
     for history_date in zfile.list_history_dates_descending(
         start_date=this_season_start_date
@@ -120,7 +118,7 @@ def inactivity_rank_process(player_names=None):
     """Rank saved battles across all modes without requesting game providers."""
     from glorybond import time as ztime
 
-    names = list(dict.fromkeys(player_names if player_names is not None else userlist))
+    names = selected_players(player_names if player_names is not None else userlist, "ranking")
     now = ztime.current_epoch_seconds()
     records = zfile.read_latest_player_activity(names, before_epoch=now)
     ranked, other = [], []
@@ -174,7 +172,10 @@ def rnk_process(rcv_msg, caller=None, show_zero=True, show_analyze=False, debug=
 
     report_date = ztime.time_sul().strftime("%Y-%m-%d")
     gameinfo, errors, failed = [], [], set()
-    for realname in userlist:
+    names = selected_players(userlist, "ranking")
+    if not names:
+        return {"text": "没有开启王者排行的玩家", "image_path": None, "error_report": ""}
+    for realname in names:
         try:
             gameinfo.append(_zfunc_attr("wzry_data")(realname=realname, target_date=report_date))
         except Exception as error:
@@ -190,12 +191,12 @@ def rnk_process(rcv_msg, caller=None, show_zero=True, show_analyze=False, debug=
     write_daily_history_export(report_date, retained + gameinfo)
     now = ztime.current_epoch_seconds()
     try:
-        activity = zfile.read_latest_player_activity(list(userlist), before_epoch=now)
+        activity = zfile.read_latest_player_activity(names, before_epoch=now)
     except Exception as error:
         activity = {}
         errors.append(build_traversal_error("rank.saved_activity", "", {}, error))
     # Query errors may use saved game display fields, but their daily metrics stay unknown.
-    report = build_daily_report(retained + gameinfo, list(userlist), activity,
+    report = build_daily_report(retained + gameinfo, names, activity,
                                 report_date=report_date, now=now, failed=failed)
     path = render_daily_report_file(report)
     return {"text": "", "image_path": path,

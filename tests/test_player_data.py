@@ -97,7 +97,7 @@ class PlayerDataTests(unittest.TestCase):
         self.assertFalse(result["visible"])
         self.assertEqual(result["details"], [])
 
-    def test_dump_specific_user_replaces_existing_daily_entry(self):
+    def test_dump_specific_user_selects_role_and_delegates_daily_merge(self):
         originals = {
             "users": ZFUNC.userlist,
             "wzry": ZFUNC.wzry_data,
@@ -105,15 +105,13 @@ class PlayerDataTests(unittest.TestCase):
             "write": PLAYER_DATA.zfile.writerl,
             "log": ZFUNC.log_message,
         }
-        ZFUNC.userlist = {"alice": 1001}
+        roles = ZFUNC.roleidlist
+        ZFUNC.userlist = {"other": 1001, "alice": 1001}
+        ZFUNC.roleidlist = {"other": 41, "alice": 42}
         ZFUNC.wzry_data = lambda **kwargs: {
             "id": 1001,
             "key": kwargs["realname"],
         }
-        PLAYER_DATA.zfile.read_history_date = lambda target_date: [
-            {"id": 1001, "key": "stale"},
-            {"id": 1002, "key": "bob"},
-        ]
         writes = []
         PLAYER_DATA.zfile.writerl = lambda path, payload: writes.append(
             (path, payload)
@@ -123,13 +121,14 @@ class PlayerDataTests(unittest.TestCase):
             result = ZFUNC.dump_specific_user(1001, 42, "2026-09-23")
         finally:
             ZFUNC.userlist = originals["users"]
+            ZFUNC.roleidlist = roles
             ZFUNC.wzry_data = originals["wzry"]
             PLAYER_DATA.zfile.read_history_date = originals["read"]
             PLAYER_DATA.zfile.writerl = originals["write"]
             ZFUNC.log_message = originals["log"]
 
         self.assertEqual(result["key"], "alice")
-        self.assertEqual([item["id"] for item in writes[-1][1]], [1002, 1001])
+        self.assertEqual(writes[-1][1], [{"id": 1001, "key": "alice"}])
         self.assertEqual(
             writes[-1][0],
             PLAYER_DATA.zfile.daily_history_path("2026-09-23"),

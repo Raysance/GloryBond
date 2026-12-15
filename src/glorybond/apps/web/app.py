@@ -11,12 +11,12 @@ import sys
 import logging
 import datetime
 import secrets
-import yaml
 import time
 import subprocess
 import shutil
 from urllib.parse import urlencode
-from glorybond.apps.web.runtime_config import RUNTIME, load_shared_config
+from glorybond.apps.web.runtime_config import RUNTIME, StaleRoster, load_shared_config, read_roster, save_roster
+from glorybond.config.players import load_players, project_players
 from glorybond.apps.web.utils import *
 from glorybond.apps.web.battle_list_data import profile_only_battle_list, load_battle_list, visible_period_data
 from glorybond.apps.web.request_analytics import analytics_payload, build_request_event, cache_ip_geography, enrich_request_event, should_track_request, store_request_event
@@ -24,16 +24,11 @@ from glorybond.apps.web.health_diagnostics import run_chat_runtime_diagnostic
 
 # 引入变量
 confs = load_shared_config()
-variables_to_import = ["userlist", "roleidlist", "qid", "namenick", "nameref", "extra_useridlist", "extra_roleidlist", "extra_namenick"]
-config_file_path = str(RUNTIME.config_file)
+
 
 def reload_variables():
-    data = load_shared_config().get("StaticVariables", {})
-    for var_name in variables_to_import:
-        if var_name in data:
-            globals()[var_name] = data[var_name]
-        else:
-            globals()[var_name] = {}
+    static = load_shared_config().get("StaticVariables", {})
+    globals().update(project_players(load_players(static)))
 
 reload_variables()
 
@@ -1085,22 +1080,19 @@ async def jump_admin_page(request: Request, AdminKey: str = Cookie(None)):
         {
             "request": request,
             "AdminKey": AdminKey,
-            "useridlist": {**userlist, **extra_useridlist},
-            "roleidlist": {**roleidlist, **extra_roleidlist}
+            "useridlist": userlist,
+            "roleidlist": roleidlist
         }
     )
 
 @app.get("/admin/funcs/user-edit", response_class=HTMLResponse)
 async def admin_user_edit_page(request: Request, AdminKey: str = Cookie(None)):
-    if AdminKey != SECRET_KEY:
+    from glorybond.apps.web.chat_trace import _render
+    if not SECRET_KEY or AdminKey != SECRET_KEY:
         return RedirectResponse(url="/admin/login")
-    return templates.TemplateResponse(
-        "AdminPages/UserEdit.html",
-        {
-            "request": request,
-            "AdminKey": AdminKey
-        }
-    )
+    return _render(templates, "AdminPages/UserEdit.html", {"request": request},
+                   headers={"Cache-Control": "no-store"})
+
 
 @app.get("/admin/funcs/chat-viewer", response_class=HTMLResponse)
 async def admin_chat_viewer_page(request: Request, AdminKey: str = Cookie(None)):
@@ -1296,65 +1288,25 @@ async def memory_operation(op: str = Body(...), qid: str = Body(...), mode: str 
 
 @app.get("/admin/funcs/user-edit/fetch-user-info")
 async def fetch_user_info(request: Request, AdminKey: str = Cookie(None)):
-    if AdminKey != SECRET_KEY:
+    if not SECRET_KEY or AdminKey != SECRET_KEY:
         return JSONResponse({"status": "error", "message": "AdminKey失效"}, status_code=401)
-    reload_variables()
-    return {
-        "userlist": userlist,
-        "roleidlist": roleidlist,
-        "qid": qid,
-        "namenick": namenick,
-        "nameref": nameref,
-        "extra_useridlist": extra_useridlist,
-        "extra_roleidlist": extra_roleidlist,
-        "extra_namenick": extra_namenick,
-    }
+    return JSONResponse(await asyncio.to_thread(read_roster), headers={"Cache-Control": "no-store"})
+
 
 @app.post("/admin/funcs/user-edit/submit-user-info")
-async def submit_user_info(request: Request, changes: list = Body(...), AdminKey: str = Cookie(None)):
-    if AdminKey != SECRET_KEY:
-        return JSONResponse({"status": "error", "message": "AdminKey失效"}, status_code=401)
+async def submit_user_info(request: Request, body: dict = Body(...), AdminKey: str = Cookie(None)):
+    if not SECRET_KEY or AdminKey != SECRET_KEY:
+        raise HTTPException(401, "AdminKey失效")
+    if request.headers.get("sec-fetch-site") == "cross-site" or request.headers.get("x-player-edit") != "1":
+        raise HTTPException(403, "请从管理页提交")
     try:
-        with open(config_file_path, 'r', encoding='utf-8') as f:
-            full_config = yaml.safe_load(f) or {}
-        full_data = full_config.setdefault("StaticVariables", {})
-        
-        for change in changes:
-            op = change.get('op')
-            ctype = change.get('type')
-            ckey = change.get('key')
-            cdata = change.get('data')
+        result = await asyncio.to_thread(save_roster, body.get("revision"), body.get("changes"))
+    except StaleRoster as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
-            if ctype == 'main':
-                target_fields = ['userlist', 'roleidlist', 'qid', 'namenick', 'nameref']
-            else:
-                target_fields = ['extra_useridlist', 'extra_roleidlist', 'extra_namenick']
-
-            if op in ['add', 'edit']:
-                for f_name in target_fields:
-                    if f_name not in full_data: full_data[f_name] = {}
-                    val = cdata.get(f_name)
-                    # 处理数值类型
-                    if f_name in ['userlist', 'roleidlist', 'qid', 'extra_useridlist', 'extra_roleidlist'] and val:
-                        try: val = int(val)
-                        except: pass
-                    full_data[f_name][ckey] = val
-            elif op == 'delete':
-                for f_name in target_fields:
-                    if f_name in full_data and ckey in full_data[f_name]:
-                        del full_data[f_name][ckey]
-
-        temporary_path = config_file_path + ".tmp"
-        with open(temporary_path, 'w', encoding='utf-8') as f:
-            yaml.safe_dump(full_config, f, allow_unicode=True, sort_keys=False)
-        os.replace(temporary_path, config_file_path)
-        
-        # 同步更新到内存中的全局变量
-        reload_variables()
-                
-        return {"success": True}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
 
 # Account login operations remain behind the existing administrator cookie.
 from glorybond.accounts import ACCOUNT_NAMES, CAMP_PROVIDERS

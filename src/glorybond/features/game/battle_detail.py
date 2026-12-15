@@ -1,6 +1,6 @@
 """Battle-analysis views and single-battle presentation."""
 
-from glorybond.config.settings import analyze_time_gap, extra_namenick, extra_useridlist, line_delim, namenick, userlist
+from glorybond.config.settings import player_enabled, roleidlist, analyze_time_gap, line_delim, namenick, userlist
 
 
 def _zfunc_attr(name):
@@ -134,25 +134,27 @@ def btldetail_process(
     my_userid = result["head"]["userId"]
     related_players = []
     all_related_players = []
-    related_userids = userlist | extra_useridlist
-    related_nicknames = namenick | extra_namenick
+    from glorybond.config.players import member_resolver
+
+    resolve = member_resolver(userlist, roleidlist,
+                              lambda key: player_enabled(key, "ai_chat"))
     for player in my_team:
-        user_id = player["basicInfo"]["userId"]
-        for player_name, player_id in related_userids.items():
-            if user_id is None or str(user_id) != str(player_id):
-                continue
-            player_grade = player["battleStats"]["gradeGame"]
-            all_related_players.append([player_name, player_grade])
-            if str(user_id) != str(my_userid):
-                related_players.append([player_name, player_grade])
-            break
+        info = player["basicInfo"]
+        player_name = resolve(info)
+        if player_name is None:
+            continue
+        player_grade = player["battleStats"]["gradeGame"]
+        all_related_players.append([player_name, player_grade])
+        if (str(info.get("userId")) != str(my_userid)
+                or (info.get("roleId") and roleid and str(info["roleId"]) != str(roleid))):
+            related_players.append([player_name, player_grade])
 
     related_players = [
-        [related_nicknames[player_name], player_grade]
+        [namenick[player_name], player_grade]
         for player_name, player_grade in related_players
     ]
     all_related_players = [
-        [related_nicknames[player_name], player_grade]
+        [namenick[player_name], player_grade]
         for player_name, player_grade in all_related_players
     ]
     related_text = ""

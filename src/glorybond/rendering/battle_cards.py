@@ -93,13 +93,13 @@ def descending(value):
 
 def member_lookup():
     """Capture the configured IDs once. Watch projections only retain a boolean."""
-    users = {str(v) for mapping in (settings.userlist, settings.extra_useridlist)
-             for v in mapping.values() if str(v) not in ("", "0", "-1", "None")}
-    roles = {str(v) for mapping in (settings.roleidlist, settings.extra_roleidlist)
-             for v in mapping.values() if str(v) not in ("", "0", "-1", "None")}
+    from glorybond.config.players import member_resolver
+
+    resolve = member_resolver(settings.userlist, settings.roleidlist,
+                              lambda key: settings.player_enabled(key, "ai_chat"))
 
     def matches(identity):
-        return str(identity.get("userId")) in users or str(identity.get("roleId")) in roles
+        return resolve(identity) is not None
 
     return matches
 

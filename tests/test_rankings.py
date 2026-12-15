@@ -48,6 +48,16 @@ class RankingTests(unittest.TestCase):
         self.assertIsNone(self.report['rows'][1]['games'])
         self.assertIsNone(self.report['rows'][1]['stars'])
 
+    def test_rank_filters_before_collection_export_and_display(self):
+        rows = {"alice": {"user_id": 11, "role_id": 12, "ranking": False},
+                "bob": {"user_id": 22, "role_id": 23, "ranking": True}}
+        row = {"key": "bob", "nickname": "Bob", "visible": True, "details": [], "today_num": 0}
+        with patch("glorybond.config.settings.players", rows), patch.object(ZFUNC, "wzry_data", return_value=row) as collect:
+            ZFUNC.rnk_process("")
+        self.assertEqual([call.kwargs["realname"] for call in collect.call_args_list], ["bob"])
+        self.assertEqual(self.writer.call_args.args[1], [row])
+        self.assertEqual(len(self.report["rows"]), 1)
+
     def test_all_failures_do_not_write_or_render(self):
         with patch.object(ZFUNC, 'wzry_data', side_effect=RuntimeError('offline')):
             result = ZFUNC.rnk_process('$')

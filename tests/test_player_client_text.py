@@ -117,7 +117,7 @@ class TextReportTests(unittest.TestCase):
 class AdditiveHeroTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         for name, value in {"player_client_config": {**STATIC.player_client_config, "players": {"alice": {"uid": 7}}},
-                            "namenick": {"alice": "甲"}, "extra_namenick": {}, "nameref": {"alice": ["甲", "alice"]},
+                            "namenick": {"alice": "甲"}, "nameref": {"alice": ["甲", "alice"]},
                             "qid": {"alice": "1"}, "HeroList": {"106": "小乔"}}.items():
             patcher = patch.object(STATIC, name, value)
             patcher.start()

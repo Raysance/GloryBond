@@ -38,16 +38,12 @@ RECORDED_COLUMNS = {
 
 
 def references():
+    roles = {"main": (1001, 101), "main_b": (1002, 102), "extra": (1003, 103), "opponent": (1004, 104),
+             "user_only": (1005, None), "conflict": (1006, 106), "shared_a": (2000, 201), "shared_b": (2000, 202)}
     return ReferenceData(MANIFEST, {
-        'userlist': {'main': 1001, 'main_b': 1002},
-        'roleidlist': {'main': 101, 'main_b': 102},
-        'extra_namenick': {'extra': '额外成员'},
-        'extra_useridlist': {'extra': 1003, 'opponent': 1004, 'user_only': 1005, 'conflict': 1006,
-                            'shared_a': 2000, 'shared_b': 2000},
-        'extra_roleidlist': {'extra': 103, 'opponent': 104, 'conflict': 106,
-                            'shared_a': 201, 'shared_b': 202},
-        'sameuser': {'main': ['extra']},
-    }, source='fixture')
+        "players": {key: dict(user_id=user, role_id=role, ai_chat=True) for key, (user, role) in roles.items()},
+        "sameuser": {"main": ["extra"]},
+    }, source="fixture")
 
 
 class ExtraPlayerSQLTests(unittest.TestCase):
@@ -64,8 +60,9 @@ class ExtraPlayerSQLTests(unittest.TestCase):
             game_seq bigint, participant_index integer, camp text, role_id bigint, user_id bigint,
             role_name text, hero_id bigint, hero_name text, kill_count integer, death_count integer,
             assist_count integer, game_grade numeric, gold integer, payload jsonb)''')
-        self.bindings = references().game_identity_rows()
-        definitions = {**DEFINITIONS, 'chat_recorded_battle_source': 'SELECT * FROM hok.recorded'}
+        self.bindings = references().game_scope()
+        definitions = {**DEFINITIONS, 'chat_recorded_battle_source': "SELECT * FROM hok.recorded WHERE player_key NOT IN "
+                       "(SELECT player_key FROM hok.chat_player_registry WHERE NOT ai_chat)"}
         # These SQLite fixtures exercise identity and clocks; PostgreSQL JSON
         # projections are covered by the dedicated power-query tests.
         power_view = parse_one(definitions['chat_battle_power_players'], read='postgres')
@@ -171,7 +168,7 @@ class ExtraPlayerSQLTests(unittest.TestCase):
 
     def test_configuration_literals_are_escaped_and_private_relations_stay_private(self):
         key = "member'; SELECT 1; --"
-        self.bindings.append({'player_key': key, 'user_id': 1003, 'role_id': 103})
+        self.bindings.append({'player_key': key, 'ai_chat': True, 'user_id': 1003, 'role_id': 103})
         rows = self.query('SELECT player_key FROM hok.chat_player_battles WHERE game_seq=1')
         self.assertIn({'player_key': key}, rows)
         for table in ('chat_configured_players', 'chat_configured_users', 'chat_configured_battle_participants',
@@ -210,6 +207,22 @@ class ExtraPlayerSQLTests(unittest.TestCase):
         self.assertEqual(self.query("SELECT player_key FROM hok.chat_battle_power_players WHERE participant_index=9"),
                          [{'player_key': 'archived_only'}])
 
+    def test_unified_scope_excludes_archived_hidden_key_and_ambiguous_user(self):
+        for row in self.bindings:
+            row["ai_chat"] = row["player_key"] in {"main", "shared_a"}
+        self.db.execute("CREATE TABLE hok.history_players (snapshot_date text, user_id bigint, player_key text)")
+        sql = "SELECT DISTINCT player_key FROM hok.chat_player_battles"
+        self.assertEqual(self.query(sql), [{"player_key": "main"}])
+        self.db.execute("""CREATE TABLE hok.personal_snapshots (snapshot_date text, user_id bigint,
+            target_role_id bigint, invisible boolean, is_gaming boolean, battle_count integer, payload jsonb, updated_at text)""")
+        self.db.executemany("INSERT INTO hok.personal_snapshots VALUES ('2026-01-01',2000,?,0,0,?,'{}',NULL)",
+                            [(None, 8), (201, 9), (202, 10)])
+        self.assertEqual(self.query("SELECT player_key,battle_count FROM hok.chat_personal_snapshots"),
+                         [{"player_key": "shared_a", "battle_count": 9}])
+        for row in self.bindings:
+            row["ai_chat"] = False
+        self.assertEqual(self.query(sql), [])
+
     def test_analysis_refreshes_mapping_once_per_validated_batch(self):
         conn = MagicMock()
         conn.__enter__.return_value = conn
@@ -220,7 +233,7 @@ class ExtraPlayerSQLTests(unittest.TestCase):
             {'sql': 'SELECT COUNT(*) FROM hok.chat_player_battles'},
             {'sql': 'SELECT COUNT(*) FROM hok.chat_player_battle_roster'}]}
         first = references()
-        second = ReferenceData(MANIFEST, {'extra_useridlist': {'new_member': 9001}}, source='fixture')
+        second = ReferenceData(MANIFEST, {'players': {'new_member': {'user_id': 9001, 'ai_chat': True}}}, source='fixture')
         with patch.dict(worker.CONTEXT, {'cfg': {}}), patch.object(worker, 'db_connection', return_value=conn), \
              patch.object(worker, 'reference_data', side_effect=[first, second]) as read:
             self.assertEqual(worker.analyze(args)['reference_version'], first.version)

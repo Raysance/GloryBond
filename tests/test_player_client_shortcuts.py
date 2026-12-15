@@ -15,7 +15,7 @@ class ShortcutTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.settings = {**STATIC.player_client_config, "enabled": True, "players": {"alice": {"uid": 7}}}
         values = {"player_client_config": self.settings, "namenick": {"alice": "甲"},
-                  "extra_namenick": {}, "nameref": {"alice": ["甲", "ali", "alice"]},
+                  "nameref": {"alice": ["甲", "ali", "alice"]},
                   "qid": {"alice": "1"}, "HeroList": {"106": "小乔", "112": "鲁班七号"},
                   "HeroName_replacements": {"112": "卤蛋"}}
         for name, value in values.items():
@@ -79,10 +79,10 @@ class PrimaryAccountTests(unittest.IsolatedAsyncioTestCase):
         self.alt = {"uid": 70, "logic_world_id": 80, "fake_description_id": 90}
         self.settings = {**STATIC.player_client_config, "enabled": True, "players": {"example_user_5": self.main, "example_user_6": self.alt}}
         values = {"player_client_config": self.settings, "userlist": {"example_user_5": 11},
-                  "namenick": {"example_user_5": "示例玩家41"}, "extra_namenick": {"example_user_6": "示例玩家41"},
+                  "namenick": {"example_user_5": "示例玩家41", "example_user_6": "备用角色"},
                   # Put the alternate first and give the main an alias matching the explicit alternate key.
-                  "nameref": {"example_user_6": ["示例玩家41", "卷王"], "example_user_5": ["示例玩家41", "卷王", "example_user_6"]},
-                  "qid": {"example_user_5": "100", "example_user_6": "100"}, "HeroList": {"106": "小乔"}}
+                  "nameref": {"example_user_6": ["备用角色"], "example_user_5": ["示例玩家41", "卷王", "example_user_6"]},
+                  "qid": {"example_user_5": "100", "example_user_6": "101"}, "HeroList": {"106": "小乔"}}
         for name, value in values.items():
             patcher = patch.object(STATIC, name, value)
             patcher.start(); self.addCleanup(patcher.stop)
@@ -90,7 +90,7 @@ class PrimaryAccountTests(unittest.IsolatedAsyncioTestCase):
     def event(self, text):
         return SimpleNamespace(get_plaintext=lambda: text, get_user_id=lambda: "100")
 
-    async def test_shared_nickname_alias_and_self_use_main_across_all_client_commands(self):
+    async def test_unique_nickname_alias_and_self_select_player_across_all_client_commands(self):
         for text, operation in (("#示例玩家41的英雄", "heroes"), ("#卷王的小乔", "hero_honors"),
                                 ("#示例玩家41的数据", "game_statistics"), ("#我的英雄", "heroes"),
                                 ("#客户端 资料 示例玩家41", "profile_summary"),
@@ -118,14 +118,13 @@ class PrimaryAccountTests(unittest.IsolatedAsyncioTestCase):
             aggregate.assert_called_once_with(key, this_season=False, as_report=True)
             legacy_resolve.assert_not_called()
 
-    async def test_two_main_matches_or_two_alternates_remain_ambiguous(self):
-        for mains in ({"example_user_5": 11, "example_user_6": 22}, {}):
-            with self.subTest(mains=mains), patch.object(STATIC, "userlist", mains), \
-                 patch.object(ZFUNC, "player_client_query") as query:
-                reply = await HANDLER.command_reply(self.event("#示例玩家41的英雄"))
-                self.assertIn("不唯一", reply[0])
-                self.assertIsNone(await HANDLER.original_hero_reply(self.event("#示例玩家41的英雄")))
-            query.assert_not_called()
+    async def test_shared_alias_is_ambiguous(self):
+        with patch.object(STATIC, "nameref", {"example_user_5": ["同名"], "example_user_6": ["同名"]}), \
+             patch.object(ZFUNC, "player_client_query") as query:
+            reply = await HANDLER.command_reply(self.event("#同名的英雄"))
+            self.assertIn("不唯一", reply[0])
+            self.assertIsNone(await HANDLER.original_hero_reply(self.event("#同名的英雄")))
+        query.assert_not_called()
 
     async def test_unbound_main_never_silently_switches_to_the_bound_alternate(self):
         with patch.object(STATIC, "player_client_config", {**self.settings, "players": {"example_user_6": self.alt}}), \

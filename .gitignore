@@ -57,6 +57,7 @@ emojiref.json
 **/.env.*
 config.yaml
 **/config.yaml
+.players.lock
 variables_static*.json
 variables_dynamic*.json
 redis.json

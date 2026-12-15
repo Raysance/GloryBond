@@ -124,7 +124,7 @@ CREATE TABLE IF NOT EXISTS hok.personal_snapshots (
     payload jsonb NOT NULL,
     source_path text,
     updated_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (snapshot_date, user_id)
+    CONSTRAINT personal_snapshots_role_unique UNIQUE NULLS NOT DISTINCT (snapshot_date, user_id, target_role_id)
 );
 
 CREATE INDEX IF NOT EXISTS personal_snapshots_user_date_idx

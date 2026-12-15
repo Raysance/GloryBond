@@ -92,7 +92,7 @@ class LineupProjectionTests(unittest.TestCase):
         from glorybond.storage import files
 
         raw = {'battleID': 'live-only', 'camp1': [{'roleId': 91, 'heroFightValue': 0}], 'camp2': []}
-        with patch.object(ui.settings, 'extra_roleidlist', {'test': '91'}):
+        with patch.object(ui.settings, 'roleidlist', {'test': '91'}):
             data = prepare_watch_lineup(raw, role_id=88)
         self.assertTrue(data['teams'][0]['players'][0]['is_member'])
         self.assertNotIn('roleId', str(data))

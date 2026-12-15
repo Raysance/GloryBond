@@ -176,6 +176,12 @@ class Inventory:
         if not isinstance(value, dict):
             return
         static = value.get('StaticVariables', value)
+        for key, row in (static.get("players") or {}).items():
+            for field in ("user_id", "role_id", "qq_id"):
+                self.identity(row.get(field))
+            for label in (key, row.get("nickname"), *row.get("aliases", [])):
+                if label and len(str(label)) >= (3 if str(label).isascii() else 2):
+                    self.names.add(str(label))
         for mapping in ('qid','userlist','roleidlist','extra_useridlist','extra_roleidlist','steam_userlist'):
             for key, item in (static.get(mapping) or {}).items():
                 self.identity(item)

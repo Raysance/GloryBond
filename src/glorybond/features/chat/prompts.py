@@ -129,7 +129,7 @@ def ai_parser(user_query,msg_type,network=False):
         case "best_battle":
             whole_query += "你是一个幽默的王者荣耀解说，请用夸张、幽默且具有生活气息的语言，对以下这局今日最有代表性的对局进行一句话点评（70字以内，不用双引号，不用Markdown）：" + user_query[0]
         case "single_parser":
-            whole_query += name_pmpt[0] + str(nameref) + name_pmpt[1]+ user_query[0] + name_pmpt[2]
+            whole_query += name_pmpt[0] + str({key: nameref[key] for key in selected_players(nameref, 'ai_chat')}) + name_pmpt[1]+ user_query[0] + name_pmpt[2]
             ai_temperature=2
         case "single_player":
             whole_query += single_pmpt1 + user_query[0] + user_query[1] + single_pmpt2 + user_query[2]

@@ -154,7 +154,7 @@ def history_query_handler(rcv_msg):
     用户描述：{user_msg}
     对于区间，如果只说"大于X"，则为 [X, 100]；"小于X"，则为 [0, X]。
     //以下是玩家名字的示例，请重点关注：
-    //{sum(nameref.values(), [])}
+    //{[a for key in selected_players(nameref, "ai_chat") for a in nameref[key]]}
     最终只需返回JSON，不要包含任何解释。
     """
 
@@ -195,8 +195,6 @@ def history_query_handler(rcv_msg):
                     # 从 roleidlist 获取 RoleId
                     if rname in roleidlist:
                         player["RoleId"] = roleidlist[rname]
-                    elif rname in extra_roleidlist:
-                        player["RoleId"] = extra_roleidlist[rname]
 
     # 4. 解析 Comparison 中的名字
     comparison_fields = ["ScoreComparison", "MoneyComparison", "DamageComparison", "DamageTakenComparison", "ContributeComparison"]
@@ -397,7 +395,7 @@ def history_query_handler(rcv_msg):
                 if not btl_detail:
                     is_match = False
                 else:
-                    target_role_id = roleidlist.get(realname) or extra_roleidlist.get(realname)
+                    target_role_id = roleidlist.get(realname)
                     my_role = None
                     all_roles = btl_detail.get('redRoles', []) + btl_detail.get('blueRoles', [])
                     for role in all_roles:
@@ -566,7 +564,7 @@ def history_query_handler(rcv_msg):
                     # 属性比较
                     if is_match:
                         def get_role_by_name(p_name):
-                            rid = roleidlist.get(p_name) or extra_roleidlist.get(p_name)
+                            rid = roleidlist.get(p_name)
                             for r in all_roles:
                                 if rid:
                                     if str(r.get("basicInfo",{}).get("roleId")) == str(rid):

@@ -21,7 +21,7 @@
       }
     },
     "chat_battle_power_players": {
-      "description": "已评估对局全部参赛者，每个(game_seq,participant_index)一行；含未配置路人，player_key可为NULL。主/额外成员精确关联；阵营指标和胜负为该参赛者视角。支持同一关系自连接查询某成员的队友/对手。",
+      "description": "已评估对局全部参赛者，每个(game_seq,participant_index)一行；含未配置路人，player_key可为NULL。开放 AI 查询的玩家精确关联；阵营指标和胜负为该参赛者视角。支持同一关系自连接查询某成员的队友/对手。",
       "columns": {
         "game_seq": "bigint",
         "player_key": "text",
@@ -74,7 +74,7 @@
   },
   "semantics": [
     "这是analyze_power_database的专用目录（发现power_data），不使用analyze_game_database或固定近期底蕴函数。仅查询已保存评估，不访问营地、不重新评估或补造缺失数据。",
-    "先按参考目录解析已配置昵称到player_key；主成员与extra成员都支持。不得用nickname、QQ或猜测身份；路人player_key为NULL，但同局业务数据仍可统计。",
+    "先按参考目录解析已配置昵称到player_key；仅关联开放 AI 查询的玩家。不得用nickname、QQ或猜测身份；路人player_key为NULL，但同局业务数据仍可统计。",
     "整局用chat_battle_power，个人及队友/对手统计用chat_battle_power_players。参数写:name，params只传与占位符一一对应的JSON标量；多个玩家用IN (:p1,:p2)或player_keys && ARRAY[:p1,:p2]。",
     "指定日期用scope.start_at当天北京时间零点，end_at次日零点；时间段用含时区的准确时刻，左闭右开。scope在聚合前统一作用于两种关系，默认正式5v5。自然时间按归档开局game_start_time_epoch，不用评估时间或gameTime代替；业务日才用snapshot_date。",
     "评估时间evaluated_at与开局时间不同，只有明确查询评估批次时才按evaluated_at筛选。开局时间缺失的评估在指定时间范围时排除；不指定时间可读取并报告未知。保存评估缺档或无结果不能推断未玩。",

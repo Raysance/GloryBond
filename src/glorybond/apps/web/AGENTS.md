@@ -12,6 +12,7 @@
 - `health_diagnostics.py`：管理员手动深度诊断的固定命令执行与安全 JSON 解析；只允许调用 NBot 的 `tools/debugger/experiments/chat_runtime_diagnostic/main.py`，不接受来自请求的命令、模型或地址参数，不回传子进程 stderr；同时核对 systemd 当前 NBot 进程的工作目录、重启时间和 chat 凭据指纹是否与诊断进程一致，指纹不写入响应。
 - `utils.py`：业务辅助函数，保留营地查询调用签名并委托 `src/glorybond/integrations/camp.py`，另负责文件读写与战绩存在性检查；不实现营地 HTTP、headers 或加解密。
 - `runtime_config.py`：Web 运行目录与 NBot 共享配置的唯一解析入口；默认从 src/glorybond/apps/web 定位统一项目根，支持显式环境变量覆盖，只加载项目根目录 `.env` 与 `config.yaml`，并将其他服务凭据注入运行时视图；营地凭据只由SDK读取私有会话文件。不再扫描兄弟仓库或旧NBot/Web目录；其他模块不得自建配置加载逻辑。
+- `templates/AdminPages/UserEdit.html` 统一编辑每个王者角色和五项开关。接口验证 AdminKey，写入检查同源请求标记和文件版本。ID 以字符串收发，`runtime_config.py` 对原始 YAML 加锁校验并原子替换，禁止将注入凭据后的配置落盘。
 - `templates/`：Jinja2 HTML 模板根目录。
 - `templates/CommonPages/`：普通用户侧页面模板，包括全部战绩、单人战绩、周期战绩、战斗详情、查询页、B 站订阅视频详情页等。
 - `templates/CommonPages/BenefitVisualizer/`：受益受害贝叶斯收缩可视化单页面资源目录。
