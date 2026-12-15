@@ -48,6 +48,12 @@ function createGlassTopSpacing(selector, property, duration = 240) {
         if (frame === null) frame = requestAnimationFrame(measure);
     }
 
+    // Returning to an asynchronously rebuilt list is an initial layout, not a toggle.
+    update.reset = () => {
+        lastSpace = null;
+        update();
+    };
+
     update.observe = () => {
         const bar = document.querySelector(selector);
         if (!bar) return;

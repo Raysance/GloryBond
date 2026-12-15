@@ -1291,7 +1291,8 @@
     </div>
     {% include 'footer_github.html' %}
     <script>{% include 'CommonPages/battle_helpers.js' %}
-        {% include 'CommonPages/glass_motion.js' %}</script>
+        {% include 'CommonPages/glass_motion.js' %}
+        {% include 'CommonPages/battle_list_history.js' %}</script>
     <script>
         // 全局变量
         let playersData = [];
@@ -1328,6 +1329,11 @@
                 
                 // 使用玩家ID或索引来初始化selectedPlayers
                 selectedPlayers = new Set(playersData.map((p, index) => p.id !== undefined ? p.id : index));
+                if (battleListReturn) {
+                    selectedPlayers = new Set(battleListReturn.selected);
+                    if (battleListReturn.collapsed) toggleAllMeta();
+                    updateGlassTopSpace.reset();
+                }
                 console.log('selectedPlayers Set:', selectedPlayers);
                 
                 // 数据加载完成后初始化页面
@@ -1556,6 +1562,15 @@
                 tooltip = document.createElement('div');
                 tooltip.id = 'gameTooltip';
                 tooltip.className = 'tooltip';
+                tooltip.addEventListener('click', event => {
+                    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey ||
+                            !event.target.closest('a.game-detail')) return;
+                    rememberListPosition(activeTooltipTrigger, {
+                        selected: [...selectedPlayers], sort: currentSortMethod,
+                        index: Number(activeTooltipTrigger.dataset.index),
+                        tooltipTop: tooltip.querySelector('.tooltip-body').scrollTop,
+                    });
+                });
                 document.body.appendChild(tooltip);
             }
 
@@ -1809,8 +1824,18 @@
                 return;
             }
             renderStatsOverview();
-            renderPlayerCards();
             renderFilterItems();
+            if (battleListReturn) {
+                changeSortMethod(battleListReturn.sort);
+                const card = document.getElementById('playersGrid').children[battleListReturn.index];
+                if (card) {
+                    card.click();
+                    document.querySelector('#gameTooltip .tooltip-body').scrollTop = battleListReturn.tooltipTop;
+                }
+                restoreListPosition(card);
+            } else {
+                renderPlayerCards();
+            }
         }
 
         // 页面加载完成后加载数据并初始化

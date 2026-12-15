@@ -1398,6 +1398,7 @@
     </style>
     <script>{% include 'CommonPages/battle_helpers.js' %}
         {% include 'CommonPages/glass_motion.js' %}
+        {% include 'CommonPages/battle_list_history.js' %}
         {% include 'CommonPages/battle_list_pager.js' %}</script>
     <script>
         (function() {
@@ -1564,7 +1565,7 @@
     <script>
         const filename = '{{filename}}';
         let allBattles = [];
-        let currentMapFilter = '全部';
+        let currentMapFilter = battleListReturn?.map || '全部';
         let profileData = null;
         let heroStats = [];
         let dateLabels = [];
@@ -1650,6 +1651,11 @@
             }, 12000);
             battleCardLoadingTimers.set(card, timerId);
         }
+
+        window.addEventListener('pageshow', () => {
+            hideModalLinkLoading();
+            document.querySelectorAll('.battle-item[data-loading="true"]').forEach(releaseBattleCardLoading);
+        });
 
         function releaseBattleCardLoading(card) {
             if (!card) return;
@@ -1975,7 +1981,8 @@
                 if (data.btlist && data.btlist.list) {
                     allBattles = data.btlist.list;
                     renderMapFilterBar(allBattles);
-                    analyzeBattles(allBattles, currentMapFilter);
+                    restoreBattleControls(togglePeriodMeta, updateGlassTopSpace);
+                    applyFilters();
                 } else {
                     document.getElementById('battleItems').innerHTML = '<p>暂无比赛记录</p>';
                 }
@@ -2148,6 +2155,7 @@
             });
             const mapList = Array.from(mapSet).sort();
             mapList.unshift('全部');
+            if (!mapList.includes(currentMapFilter)) currentMapFilter = '全部';
             mapFilterBar.innerHTML = '';
             mapList.forEach(mapName => {
                 const btn = document.createElement('button');
@@ -2200,8 +2208,12 @@
                     dateRangeStartInput.max = String(sliderMax);
                     dateRangeEndInput.min = '0';
                     dateRangeEndInput.max = String(sliderMax);
-                    dateRangeStartInput.value = '0';
-                    dateRangeEndInput.value = String(sliderMax);
+                    const [from, to] = battleListReturn?.dates || [];
+                    const start = dateLabels.indexOf(from);
+                    const end = dateLabels.indexOf(to);
+                    const validRange = start >= 0 && end >= start;
+                    dateRangeStartInput.value = String(validRange ? start * 100 : 0);
+                    dateRangeEndInput.value = String(validRange ? end * 100 : sliderMax);
 
                     // 刻度
                     dateRangeScale.innerHTML = '';
@@ -2451,7 +2463,7 @@
 
                     battleItem.addEventListener('click', function(e) {
                         if (e.target.closest('.favorite-btn') || e.target.closest('.share-btn') || e.target.closest('.analyze-btn')) return;
-                        handleBattleCardClick(battle, profileData, this);
+                        handleBattleCardClick(battle, profileData, this, e);
                     });
 
                     const favoriteBtn = battleItem.querySelector('.favorite-btn');
@@ -2478,7 +2490,7 @@
                     return renderIndex < recentBattles.length;
                 }
 
-                mountBattleListPager(battleItemsContainer, renderBattleBatch);
+                mountBattleListPager(battleItemsContainer, renderBattleBatch, recentBattles);
 
                 if (recentBattles.length === 0) {
                     battleItemsContainer.innerHTML = '<p>该地图暂无比赛记录</p>';
@@ -2489,7 +2501,7 @@
             }
         }
 
-        function handleBattleCardClick(battle, profileData, cardElement) {
+        function handleBattleCardClick(battle, profileData, cardElement, event) {
             try {
                 if (cardElement) {
                     if (cardElement.dataset.loading === 'true') return;
@@ -2518,9 +2530,11 @@
                 });
 
                 const targetUrl = `/jump-battle?${params.toString()}`;
-                const newTab = window.open(targetUrl, '_blank');
+                const opened = openBattleDetail(targetUrl, event, cardElement, battle, {
+                    map: currentMapFilter, dates: [dateLabels[dateRangeStartIndex], dateLabels[dateRangeEndIndex]]
+                });
 
-                if (!newTab) {
+                if (!opened) {
                     hideModalLinkLoading();
                     if (cardElement) releaseBattleCardLoading(cardElement);
                     alert('弹窗被浏览器阻止，请允许打开新窗口查看详情');

@@ -1,6 +1,30 @@
 // Only create cards as the reader reaches the end of the current batch.
 const battleListPagers = new WeakMap();
-function mountBattleListPager(container, renderBatch) {
+function openBattleDetail(url, event, card, battle, filters) {
+    if (event?.ctrlKey || event?.metaKey) return !!window.open(url, '_blank');
+    if (card) {
+        const cards = card.parentElement.getElementsByClassName('battle-item');
+        rememberListPosition(card, {
+            ...filters, game: String(battle.gameSeq), role: String(battle.roleId ?? ''),
+            index: Array.prototype.indexOf.call(cards, card), count: cards.length,
+            panel: document.querySelector('#mapFilterToggle.expanded, #dateFilterToggle.expanded, #heroStatsToggle.expanded')?.id,
+        });
+    }
+    window.location.assign(url);
+    return true;
+}
+
+function restoreBattleControls(toggleMeta, updateSpacing) {
+    if (!battleListReturn) return;
+    if (battleListReturn.collapsed) toggleMeta();
+    const panel = battleListReturn.panel;
+    if (['mapFilterToggle', 'dateFilterToggle', 'heroStatsToggle'].includes(panel)) {
+        document.getElementById(panel)?.click();
+    }
+    updateSpacing.reset();
+}
+
+function mountBattleListPager(container, renderBatch, battles) {
     battleListPagers.get(container)?.();
     let active = true;
     let observer = null;
@@ -55,7 +79,17 @@ function mountBattleListPager(container, renderBatch) {
         if (active && scrollFrame === null) scrollFrame = requestAnimationFrame(checkBottom);
     }
     battleListPagers.set(container, dispose);
-    if (!renderBatch(20)) { dispose(); return; }
+    let firstBatch = 20;
+    let index = -1;
+    if (battles && battleListReturn) {
+        const saved = battleListReturn;
+        const matches = row => row && String(row.gameSeq) === saved.game && String(row.roleId ?? '') === saved.role;
+        index = matches(battles[saved.index]) ? saved.index : battles.findIndex(matches);
+        firstBatch = Math.min(battles.length, Math.max(20, saved.count, index + 1));
+    }
+    const hasMore = renderBatch(firstBatch);
+    if (battles && battleListReturn) restoreListPosition(container.children[index]);
+    if (!hasMore) { dispose(); return; }
     container.appendChild(more);
     more.addEventListener('click', loadMore);
     if ('IntersectionObserver' in window) {

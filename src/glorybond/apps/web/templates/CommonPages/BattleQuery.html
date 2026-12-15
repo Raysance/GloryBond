@@ -1382,6 +1382,7 @@
     </style>
     <script>{% include 'CommonPages/battle_helpers.js' %}
         {% include 'CommonPages/glass_motion.js' %}
+        {% include 'CommonPages/battle_list_history.js' %}
         {% include 'CommonPages/battle_list_pager.js' %}</script>
     <script>
         (function() {
@@ -1597,8 +1598,8 @@
     <script>
         // 用于存储所有比赛数据和当前筛选
         let allBattles = [];
-        let currentMapFilter = '全部';
-        let showTodayOnly = false; // 是否仅显示今日战局
+        let currentMapFilter = battleListReturn?.map || '全部';
+        let showTodayOnly = battleListReturn?.today === true; // 是否仅显示今日战局
         let profileData = null; // 添加全局变量存储profile数据
         let heroMap = {}; // Hero ID -> Name 映射
         const modalLinkTimers = new WeakMap();
@@ -2150,7 +2151,8 @@
                 
                 // 分析并渲染比赛
                 renderMapFilterBar(allBattles);
-                analyzeBattles(allBattles, currentMapFilter);
+                restoreBattleControls(toggleQueryMeta, updateGlassTopSpace);
+                applyFilters();
                 
             } catch (error) {
                 console.error('分析数据失败:', error);
@@ -2172,7 +2174,7 @@
         }
         
         // 处理卡片点击事件，跳转到战斗详情页面
-        function handleBattleCardClick(battle, profileData, cardElement) {
+        function handleBattleCardClick(battle, profileData, cardElement, event) {
             if (battle.DetailAvailable === false) {
                 showToast('该条归档缺少可用的详情入口', 'info');
                 return;
@@ -2222,9 +2224,11 @@
                 // 构建完整URL并跳转
                 const targetUrl = `/jump-battle?${params.toString()}`;
                 console.log('跳转URL:', targetUrl);
-                const newTab = window.open(targetUrl, '_blank');
+                const opened = openBattleDetail(targetUrl, event, cardElement, battle, {
+                    map: currentMapFilter, today: showTodayOnly
+                });
 
-                if (!newTab) {
+                if (!opened) {
                     hideModalLinkLoading();
                     if (cardElement) {
                         releaseBattleCardLoading(cardElement);
@@ -3146,6 +3150,7 @@
             const mapFilterBar = document.getElementById('mapFilterBar');
             const mapFilterToggle = document.getElementById('mapFilterToggle');
             const todayFilterCheckbox = document.getElementById('todayFilterCheckbox');
+            todayFilterCheckbox.checked = showTodayOnly;
             
             if (!battles || battles.length === 0) {
                 filterControlArea.style.display = 'none';
@@ -3160,6 +3165,7 @@
             });
             const mapList = Array.from(mapSet).sort();
             mapList.unshift('全部');
+            if (!mapList.includes(currentMapFilter)) currentMapFilter = '全部';
             mapFilterBar.innerHTML = '';
             mapList.forEach(mapName => {
                 const btn = document.createElement('button');
@@ -3473,7 +3479,7 @@
                             e.target.closest('.analyze-btn')) {
                             return;
                         }
-                        handleBattleCardClick(battle, profileData, this);
+                        handleBattleCardClick(battle, profileData, this, e);
                     });
                     
                     // 添加收藏按钮事件处理
@@ -3509,7 +3515,7 @@
                     return renderIndex < recentBattles.length;
                 }
 
-                mountBattleListPager(battleItemsContainer, renderBattleBatch);
+                mountBattleListPager(battleItemsContainer, renderBattleBatch, recentBattles);
                 // const children = Array.from(battleItemsContainer.children);
                 // battleItemsContainer.innerHTML = ''; // 清空容器
                 // children.reverse().forEach(child => battleItemsContainer.appendChild(child));
