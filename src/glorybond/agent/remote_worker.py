@@ -216,6 +216,10 @@ def bootstrap(args):
         Path("/usr/share/fonts/google-noto-emoji/NotoEmoji-Regular.ttf"),
     ]
     CONTEXT["fonts"] = [str(path) for path in font_candidates if path.is_file()]
+    card_font = root / "resources/fonts/noto-sans-sc/NotoSansSC-VF.ttf"
+    CONTEXT["card_font"] = (
+        card_font if not cfg.get("AgentPlots", {}).get("font_path") and card_font.is_file() else None
+    )
     model_options = {key: model[key] for key in ('timeout_seconds', 'first_token_timeout_seconds', 'protocol', 'reasoning_effort') if key in model}
     private = {"api_key": model["api_key"]}
     private["media_api_key"] = str(env.get("HOK_DEEPSEEK_API_KEY") or "").strip()
@@ -842,10 +846,51 @@ def memory(args):
     raise RuntimeError("记忆并发更新，请重试")
 
 
+def plot_portraits(rows, columns, load_images):
+    """Resolve only exact public hero names. No row can supply a URL or path."""
+    from PIL import ImageOps
+
+    template = CONTEXT["cfg"].get("PlayerClient", {}).get("hero_avatar_url_template")
+    if not template:
+        return {}
+    ids = {}
+    for record in reference_data().catalogs["heroes"]["records"]:
+        key, name = record["id"], record["name"]
+        if key.isascii() and key.isdigit() and int(key) > 0 and name and name != key:
+            ids.setdefault(name, set()).add(key)
+    requested = {}
+    for row in rows:
+        for column in columns:
+            name = row.get(column)
+            if isinstance(name, str) and len(ids.get(name, ())) == 1:
+                requested[name] = template.format(hero_id=next(iter(ids[name])))
+        if len(requested) >= 40:
+            break
+    portraits = {}
+    if requested:
+        images = load_images(requested.values())
+        for name, url in requested.items():
+            if url in images:
+                thumbnail = ImageOps.fit(images[url].convert("RGB"), (96, 96))
+                portraits[name] = base64.b64encode(thumbnail.tobytes()).decode("ascii")
+    return portraits
+
+
 def sandbox(args):
     code = args["code"]
     if len(code) > 20000:
         raise ValueError("代码超过长度上限")
+    portraits = {}
+    if args.get("hero_columns"):
+        try:
+            # SSH starts in the login directory. Load the same project paths as QQ.
+            with contextlib.chdir(CONTEXT["root"]):
+                from glorybond.storage.files import load_battle_report_images
+            portraits = plot_portraits(next(iter(args["data"].values())), args["hero_columns"],
+                                       load_battle_report_images)
+        except Exception as error:
+            # Optional artwork must not prevent a chart with text labels.
+            print("Plot portraits unavailable:", type(error).__name__, file=sys.stderr)
     interpreter = os.path.realpath(sys.executable)
     base = Path(sys.base_prefix)
     packages = (
@@ -865,6 +910,9 @@ def sandbox(args):
         for path in ["/usr", "/lib", "/lib64", str(base / "lib")]:
             if Path(path).exists():
                 command.extend(["--ro-bind", path, path])
+        # Only the bundled typeface is shared, never the application directory.
+        if CONTEXT.get("card_font"):
+            command.extend(["--ro-bind", str(CONTEXT["card_font"]), "/opt/NotoSansSC-VF.ttf"])
         command.extend(
             [
                 "--ro-bind",
@@ -933,6 +981,7 @@ def sandbox(args):
                     json.dumps(
                         {
                             **args,
+                            "hero_portraits": portraits,
                             "font_paths": CONTEXT["fonts"],
                             "plot_renderer": CONTEXT["plot_renderer"],
                             "plot_catalog": CONTEXT["plot_catalog"],

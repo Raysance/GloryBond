@@ -82,8 +82,9 @@ class Capabilities:
     async def kpl_query(self, args):
         return await self.bridge.call("kpl_query", **args)
 
-    async def execute_python(self, code, data):
-        return await self.bridge.call("python", code=code, data=data)
+    async def execute_python(self, code, data, *, hero_columns=None):
+        options = {"hero_columns": hero_columns} if hero_columns else {}
+        return await self.bridge.call("python", code=code, data=data, **options)
 
     async def generate_image(self, prompt, size, *, reference_image_url=None, reference_image_id=None):
         return await self.bridge.call("image", prompt=prompt, size=size,

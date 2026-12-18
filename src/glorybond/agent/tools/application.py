@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, create_model, model_validator
 from agent_runtime.models import ToolResult
 from glorybond.agent.task_timing import parse_task_run_at
 from glorybond.agent.tools.observations import numeric_column_totals, project_sql_result
-from glorybond.agent.tools.plotting import PlotArgs, build_plot_code
+from glorybond.agent.tools.plotting import PlotArgs, build_plot_code, hero_columns
 from glorybond.agent.tools.memory import recent_history_limits, validate_memory_evidence
 from glorybond.agent.tools.sql_validation import normalize_game_scope
 from glorybond.agent.tools.bot_manual import register_bot_manual_tool
@@ -302,7 +302,8 @@ def register_application_tools(registry, *, service, catalogs, webpages=None, do
     async def plot(args, ctx):
         dataset = ctx.resource(args.dataset_id)
         code = build_plot_code(args, dataset, catalogs.get("plots"))
-        result = await service.execute_python(code, {args.dataset_id: dataset["rows"]})
+        columns = hero_columns(args) if "reference.read" in ctx.principal.scopes else []
+        result = await service.execute_python(code, {args.dataset_id: dataset["rows"]}, hero_columns=columns)
         for artifact in result.get("artifacts", []):
             await ctx.emit("output.artifact", artifact)
         return result
@@ -363,7 +364,7 @@ def register_application_tools(registry, *, service, catalogs, webpages=None, do
     async def templates(args, ctx):
         return {
             **catalogs.get("plots", {}),
-            "python": "可用pd、np、plt、df、datasets、render_chart、apply_plot_style、plot_themes。datasets[id]是行列表，需pd.DataFrame转换。默认图表主题已应用；可用apply_plot_style(plot_themes['midnight'])切换。设置result返回JSON，保存PNG或用plt绘图会自动导出。沙箱无网络与凭据。",
+            "python": "可用pd、np、plt、df、datasets、render_chart、apply_plot_style、plot_themes。datasets[id]是行列表，需pd.DataFrame转换。已应用默认浅色主题。可用apply_plot_style(plot_themes['midnight'])切换到月白。设置result返回JSON，保存PNG或用plt绘图会自动导出。沙箱无网络与凭据。",
         }
 
     async def task(args, ctx):
@@ -562,7 +563,7 @@ def register_application_tools(registry, *, service, catalogs, webpages=None, do
         ),
         (
             "render_plot",
-            "使用真实dataset_id绘制设计过的统计图，默认极光主题；可选midnight夜色、sunset落日。支持bar、line、scatter、heatmap、donut；长表热力图必须传value数值列。先读取list_plot_templates。",
+            "使用真实dataset_id绘制浅色统计图。默认极光，可选midnight月白或sunset落日。支持bar、line、scatter、heatmap、donut；长表热力图必须传value数值列。先读取list_plot_templates。",
             PlotArgs,
             plot,
             "plots",

@@ -1005,10 +1005,18 @@
         {
           "path": "src/glorybond/agent/tools/application.py",
           "symbol": "register_application_tools.python"
+        },
+        {
+          "path": "src/glorybond/agent/tools/plotting.py",
+          "symbol": "hero_columns"
+        },
+        {
+          "path": "src/glorybond/agent/plot_renderer.py",
+          "symbol": "render_chart"
         }
       ],
       "parent": "creation",
-      "summary": "用途\n把查到的数据绘成图表，按想法创作图片，或进行需要计算的分析。\n使用示例\n@机器人 把我最近的英雄胜率画成柱状图，标明场次\n@机器人 用霓虹夜色主题画最近评分趋势\n@机器人 画一张安琪拉在雨夜街头的插画\n@机器人 计算这份数据的平均值和分布\n返回内容与注意事项\n可以收到柱状图"
+      "summary": "用途\n把查到的数据绘成图表，按想法创作图片，或进行需要计算的分析。\n使用示例\n@机器人 把我最近的英雄胜率画成柱状图，标明场次\n@机器人 用月白主题画最近评分趋势\n@机器人 画一张安琪拉在雨夜街头的插画\n@机器人 计算这份数据的平均值和分布\n返回内容与注意事项\n可以收到柱状图"
     },
     {
       "id": "plots_1",
