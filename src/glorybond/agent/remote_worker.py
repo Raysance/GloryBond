@@ -293,11 +293,12 @@ def reference_snapshot():
     return {"directory": references.directory(), "context": references.context()}
 
 
-def db_connection(scope=None):
-    limits = CONTEXT.get("cfg", {}).get("AgentSQL", {})
+def db_connection(scope=None, *, context=None):
+    context = CONTEXT if context is None else context
+    limits = context.get("cfg", {}).get("AgentSQL", {})
     statement_timeout = max(1000, min(60000, int(limits.get("statement_timeout_ms", 30000))))
     conn = psycopg.connect(
-        CONTEXT["env"]["HOK_CHAT_READONLY_DSN"],
+        context["env"]["HOK_CHAT_READONLY_DSN"],
         connect_timeout=max(1, min(10, int(limits.get("connect_timeout_seconds", 5)))),
         row_factory=dict_row,
         options="-c default_transaction_read_only=on -c search_path=pg_catalog,hok -c timezone=Asia/Shanghai",
@@ -341,13 +342,14 @@ def configured_players_sql(rows):
     return exp.union(*selects, distinct=False).sql(dialect="postgres") if len(selects) > 1 else selects[0].sql(dialect="postgres")
 
 
-def expand_semantic_views(sql, query_scope=None, player_bindings=None):
+def expand_semantic_views(sql, query_scope=None, player_bindings=None, *, context=None):
     """Compile the application's versioned semantic definitions as read-only CTEs.
 
     Model input has already been validated against the semantic catalogue.
     Installed database views cannot silently select an older implementation.
     Generated aliases cannot collide with model CTEs; no DDL is run.
     """
+    context = CONTEXT if context is None else context
     tree = parse_one(sql, read="postgres")
     # A shared CTE otherwise materializes every account even when all its
     # consumers ask for specific players. Only narrow a relation if EVERY
@@ -388,7 +390,7 @@ def expand_semantic_views(sql, query_scope=None, player_bindings=None):
     scoped_battles = any(table.db == "hok" and table.name in {
         "chat_player_battles", "chat_player_equipment", "chat_player_battle_roster", "chat_player_battle_source"
     } for table in tree.find_all(exp.Table))
-    definitions = dict(CONTEXT["definitions"])
+    definitions = dict(context["definitions"])
     if "chat_player_registry" in definitions:
         if player_bindings is None:
             player_bindings = reference_data().game_scope()
@@ -422,9 +424,9 @@ def expand_semantic_views(sql, query_scope=None, player_bindings=None):
                         scope_name = ("chat_player_battles" if (name == "chat_player_battle_source" and name in model_relations) or scoped_battles and name == "chat_recorded_battle_source"
                                       else name)
                         tables = {key: value for catalog_name in ("hok_sql", "power_sql")
-                                  for key, value in CONTEXT["catalogs"].get(catalog_name, {}).get("tables", {}).items()}
+                                  for key, value in context["catalogs"].get(catalog_name, {}).get("tables", {}).items()}
                         columns = tables.get(scope_name, {}).get("columns", {})
-                        filters = CONTEXT["validation"]["game_scope_predicates"](
+                        filters = context["validation"]["game_scope_predicates"](
                             query_scope, columns, include_undated=name in {"chat_battle_power", "chat_battle_power_players"})
                         if filters:
                             view = exp.select("*").from_(view.subquery("scoped_battles")).where(*filters)

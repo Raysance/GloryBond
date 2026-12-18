@@ -1701,6 +1701,9 @@
             }
 
             const navigateBack = () => {
+{% if annual_frame %}
+                if (window.parent !== window) return window.parent.postMessage('battle:close', '*');
+{% endif %}
                 if (backBtn.dataset.busy === 'true') {
                     return;
                 }
@@ -1825,6 +1828,9 @@
 
         // 加载JSON数据
         async function loadBattleData() {
+{% if annual_frame and not filename %}
+            return showError('这局没有完整战绩');
+{% endif %}
             try {
                 const response = await fetch('{{filename}}');
                 
@@ -2772,6 +2778,9 @@
 
         // 处理分析按钮点击事件（使用页面中的 battleData）
         async function handleAnalyze() {
+{% if annual_frame %}
+            if (window.parent !== window) return window.parent.postMessage('battle:ask', '*');
+{% endif %}
             try {
                 const currentTime = Date.now();
                 const timeSinceLastAnalyze = currentTime - lastAnalyzeTime;

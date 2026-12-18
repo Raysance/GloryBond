@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#e9f3f7">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'">
+<link rel="icon" href="data:,">
+<title>王者荣耀 · 2026 年度战报</title>
+<style>
+*{box-sizing:border-box}body{margin:0;display:grid;place-items:center;min-height:100vh;min-height:100svh;background:radial-gradient(ellipse at 65% 40%,#fffffd,transparent 58%),linear-gradient(140deg,#b8d4e8,#eff8fb 55%,#d4e3ee);font:16px system-ui,sans-serif;color:#214466;text-align:center}
+main{width:min(84vw,350px);margin:auto;padding:36px 0}
+small{display:block;letter-spacing:.32em;color:#396390;font-size:12px}
+p{line-height:1.75;letter-spacing:.06em;margin:16px 0 30px}
+button{font:inherit;display:block;color:#f5f8fc;letter-spacing:.04em;width:100%;padding:14px 12px;margin:14px auto;cursor:pointer;border:1px solid #cab389;background:linear-gradient(#4173a7,#20528b);box-shadow:inset 0 0 0 3px #dce4f02e,0 4px 0 #14395e,0 10px 19px #102d4a30}
+button:active{transform:translateY(3px);box-shadow:inset 0 1px 6px #0b2d51,0 1px 0 #14395e}
+</style>
+</head>
+<body>
+<main>
+
+<small>2026 年度战报</small>
+<p role="status"></p>
+<div id="choices"></div>
+</main>
+<script>
+const message=document.querySelector('p')
+const choices=document.querySelector('#choices')
+async function openReport(key){
+  choices.replaceChildren()
+  message.textContent=''
+  if(!/^[0-9a-f]{64}(?:\.[0-9]{1,3})?$/.test(key)){
+    message.textContent='链接不完整，请打开原链接。'
+    return
+  }
+  try{
+    const response=await fetch('content',{cache:'no-store',credentials:'same-origin',
+      headers:{Authorization:'Bearer '+key}})
+    if([403,410].includes(response.status)){
+      message.textContent='链接已失效，请重新获取年报。'
+      return
+    }
+    if(!response.ok)throw Error()
+    if(response.headers.get('content-type')?.startsWith('application/json')){
+      const {roles}=await response.json()
+      message.textContent='选择游戏角色'
+      roles.forEach((name,index)=>{
+        const button=document.createElement('button')
+        button.textContent=name
+        button.onclick=()=>{
+          const ticket=key+'.'+index
+          history.replaceState(null,'','#'+ticket)
+          openReport(ticket)
+        }
+        choices.append(button)
+      })
+      return
+    }
+    const html=await response.text()
+    document.open()
+    document.write(html)
+    document.close()
+  }catch{
+    message.textContent='暂时没能打开年报。'
+    const retry=document.createElement('button')
+    retry.textContent='重试'
+    retry.onclick=()=>openReport(key)
+    choices.append(retry)
+  }
+}
+openReport(location.hash.slice(1))
+</script>
+</body>
+</html>

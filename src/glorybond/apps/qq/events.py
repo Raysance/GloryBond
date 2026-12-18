@@ -802,12 +802,15 @@ async def f_history_query(event: Event):
 @_direct_chat.handle()
 @_chat.handle()
 async def f_chat(bot,event):
+    from glorybond.apps.qq.handlers.annual import handle as deliver_annual_report
     from glorybond.apps.qq.handlers.chat import chat_message_key, live_chat_rollouts, prepare_live_chat_request
     from glorybond.features.facade import agent_chat
 
     async def respond():
         request = await prepare_live_chat_request(event, common_expr, dmc.use_mem, bot.get_msg, bot.get_forward_msg, bot)
         if request is None:
+            return
+        if await deliver_annual_report(request, chat_message_key(event)):
             return
         if request["group_id"]:
             add_group_poke_task(

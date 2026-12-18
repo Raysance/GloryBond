@@ -21,6 +21,7 @@ from glorybond.apps.web.utils import *
 from glorybond.apps.web.battle_list_data import profile_only_battle_list, load_battle_list, visible_period_data
 from glorybond.apps.web.request_analytics import analytics_payload, build_request_event, cache_ip_geography, enrich_request_event, should_track_request, store_request_event
 from glorybond.apps.web.health_diagnostics import run_chat_runtime_diagnostic
+from glorybond.apps.web.annual import router as annual_router
 
 # 引入变量
 confs = load_shared_config()
@@ -42,6 +43,7 @@ globals().update(varia)
 app = FastAPI()
 APP_STARTED_AT = time.time()
 r_com = redis.Redis(host=REDIS_HOST, port=REDIS_PORT, db=REDIS_DB)
+app.include_router(annual_router(RUNTIME, r_com, templates=templates, battle_dsn=POSTGRES_DSN))
 r_liked_set = r_com
 r_share_queue = r_com
 r_analyze_queue = r_com

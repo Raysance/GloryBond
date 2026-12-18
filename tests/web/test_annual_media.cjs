@@ -1,0 +1,546 @@
+const assert = require('node:assert/strict');
+const {readFileSync} = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const vm = require('node:vm');
+
+const root = path.resolve(__dirname, '../../src/glorybond/apps/web/templates/CommonPages/AnnualReport');
+function script(file, globals) {
+    const scope = vm.createContext(globals);
+    vm.runInContext(readFileSync(path.join(root, file), 'utf8'), scope, {filename: file});
+    return scope;
+}
+
+function soundStage({delayed = false, hasVoice = true} = {}) {
+    const button = {setAttribute() {}}, listeners = {}, requests = [], started = [];
+    const register = (name, callback) => { listeners[name] = callback; };
+    const sounds = {valley:'theme', confirm:'confirm', click:'click', switch:'switch', cancel:'cancel'};
+    if (hasVoice) sounds.voice = 'voice';
+    let finish;
+    class AudioContext {
+        state = 'running';
+        currentTime = 0;
+        async suspend() { this.state = 'suspended'; }
+        async resume() { this.state = 'running'; }
+        createGain() {
+            const gain = {value:1, cancelScheduledValues() {}, setTargetAtTime(v) { this.value = v; }};
+            return {gain, connect() {}, disconnect() {}};
+        }
+        createBufferSource() {
+            return {
+                connect(out) { this.out = out; }, disconnect() {},
+                start() { started.push(this); },
+                stop() { this.stopped = true; this.onended(); },
+            };
+        }
+        decodeAudioData(raw, accept) { accept(raw); }
+    }
+    const page = script('sound.js', {
+        $: () => button, sounds, performance, S:{page:0, verseAt:2}, T:0, reduce:false,
+        window:{AudioContext, addEventListener:register},
+        document:{hidden:false, addEventListener:register},
+        async fetch(path) {
+            requests.push(path);
+            if (path === 'voice' && delayed) await new Promise(done => { finish = done; });
+            return {ok:true, arrayBuffer:async () => path};
+        },
+    });
+    const flush = () => new Promise(resolve => setImmediate(resolve));
+    return {
+        page, requests, started, listeners,
+        toggle:async () => { await button.onclick(); await flush(); },
+        go:async n => { page.S.page = n; page.soundPage(n); await flush(); page.playFinaleVoice(); },
+        voices:() => started.filter(node => node.buffer === 'voice'),
+        deliver:async () => { finish(); await flush(); page.playFinaleVoice(); },
+    };
+}
+
+test('The finale voice tracks the caption once and ducks music independently of clicks', async () => {
+    const {page, go, toggle, requests, voices, started} = soundStage();
+    await go(9);
+    assert.deepEqual(requests, []);
+    await go(8);
+    await toggle();
+    assert(!requests.includes('voice'));
+    const theme = started.find(n => n.loop).out.gain, normal = theme.value;
+    await go(9);
+    assert(requests.includes('voice'));
+    assert.equal(voices().length, 0);
+    page.T = 2;
+    page.playFinaleVoice();
+    assert(theme.value > 0 && theme.value < normal);
+    for (let j = 0; j < 5; j++) page.playRecording('click', 'click');
+    assert(!voices()[0].stopped);
+    voices()[0].onended();
+    assert.equal(theme.value, normal);
+    await go(9);
+    assert.equal(voices().length, 1);
+    await go(8);
+    await go(9);
+    assert.equal(voices().length, 2);
+    assert.equal(requests.filter(r => r === 'voice').length, 1);
+    await go(0);
+    assert(voices()[1].stopped);
+    assert.equal(theme.value, normal);
+});
+
+test('Late downloads never speak after leaving or muting, including reduced motion', async () => {
+    for (const leave of [true, false]) {
+        const {page, go, toggle, voices, deliver, listeners} = soundStage({delayed:true});
+        page.reduce = true;
+        await toggle();
+        await go(9);
+        if (leave) await go(8);
+        else await toggle();
+        await deliver();
+        assert.equal(voices().length, 0);
+        if (leave) await go(9);
+        else await toggle();
+        page.playFinaleVoice();
+        assert.equal(voices().length, 1);
+        page.document.hidden = true;
+        listeners.visibilitychange();
+        assert(voices()[0].stopped);
+        page.document.hidden = false;
+        listeners.visibilitychange();
+        page.playFinaleVoice();
+        assert.equal(voices().length, 1);
+        await go(8);
+        await go(9);
+        await toggle();
+        assert(voices()[1].stopped);
+    }
+    const silent = soundStage({hasVoice:false});
+    await silent.toggle();
+    await silent.go(9);
+    assert(!silent.requests.includes('voice'));
+});
+
+function fallback(lane, {reduce = false, supported = true, offline = false} = {}) {
+    const videos = [];
+    const page = script('canyon.js', {
+        reduce, topLane: lane, S: {movie: true, launch: true},
+        $(id) {
+            if (id === 'duels') return {textContent:JSON.stringify({0:'assets/duel-0.mp4',2:'assets/duel-2.mp4',3:'assets/duel-3.mp4'})};
+            const clip = id === 'descent' ? String(lane) : 'roam';
+            return {textContent: offline ? 'RkxJR0hU' : 'assets/' + clip + '.mp4'};
+        },
+        document: {
+            createElement(name) {
+                assert.equal(name, 'video');
+                const video = {
+                    currentTime: 0, paused: true,
+                    canPlayType(type) {
+                        return supported && type.toLowerCase().includes('avc1.4d401f') ? 'probably' : '';
+                    },
+                    play() { this.paused = false; return Promise.resolve(); },
+                    pause() { this.paused = true; },
+                    setAttribute() {}, addEventListener() {},
+                };
+                videos.push(video);
+                return video;
+            }
+        },
+    });
+    return {page, videos};
+}
+
+test('All five primary routes play the selected clip, pause on skip and restart at zero', () => {
+    for (const lane of [0, 1, 2, 3, 4]) {
+        const {page, videos} = fallback(lane);
+        page.prepareDescent();
+        assert.equal(page.launchDescent(), true);
+        const [clip] = videos;
+        assert.equal(clip.src, 'assets/' + lane + '.mp4');
+        assert.equal(clip.paused, false);
+        assert.ok(clip.muted && clip.playsInline);
+        clip.currentTime = 3;
+        page.pauseDescent();
+        assert.ok(clip.paused);
+        assert.ok(page.launchDescent());
+        assert.equal(clip.currentTime, 0);
+        assert.equal(videos.length, 1);
+        page.pauseDescent();
+        if (lane === 1) {
+            page.playAmbient(1);
+            assert.equal(videos[1].src, 'assets/roam.mp4');
+            assert.ok(videos[1].loop && !videos[1].paused);
+        }
+    }
+});
+
+test('Offline video is embedded, unsupported codecs and reduced motion use stills', () => {
+    const {page, videos} = fallback(4, {offline: true});
+    assert.ok(page.launchDescent());
+    assert.equal(videos[0].src, 'data:video/mp4;base64,RkxJR0hU');
+    for (const options of [{reduce: true}, {supported: false}]) {
+        const state = fallback(3, options);
+        assert.equal(state.page.launchDescent(), false);
+        state.page.playAmbient(1);
+        assert.ok(state.videos.every(v => v.paused && !v.src));
+    }
+});
+
+test('Hero 563 keeps the full face inside wide, narrow and three-panel crops', () => {
+    const image = {width: 1600, height: 900};
+    const cx = image.width * .6195, cy = image.height * .399;
+    let source;
+    const page = script('artwork.js', {
+        min: Math.min, max: Math.max, C: (x, a, b) => Math.min(b, Math.max(a, x)),
+        A: {p563: image},
+        ctx: {drawImage(...args) { source = args; }},
+    });
+    for (const [w, h, ax, ay, zoom] of [
+        [400, 440, .5, .49, 1.04], [400, 327, .701, .439, 1.04],
+        [126, 133, .50, .345, 1.06], [148, 435, .50, .43, 1.04],
+    ]) {
+        page.printAt(563, 0, 0, w, h, ax, ay, zoom);
+        const [pic, sx, sy, sw, sh] = source;
+        assert.equal(pic, image);
+        assert.ok(sx <= cx - 95 && sx + sw >= cx + 95, 'horizontal face bounds');
+        assert.ok(sy <= cy - 134 && sy + sh >= cy + 134, 'vertical face bounds');
+    }
+});
+
+test('Compatibility clips loop combat without replaying the march', () => {
+    const {page, videos} = fallback(0);
+    for (const lane of [0, 2, 3]) {
+        const previous = videos.at(-1);
+        page.playAmbient(lane);
+        if (previous) assert.ok(previous.paused);
+        const video = videos.at(-1);
+        assert.ok(video.loop && !video.paused);
+        assert.equal(video.src, 'assets/duel-' + lane + '.mp4');
+        page.pauseAmbient();
+        assert.ok(video.paused);
+    }
+    page.playAmbient(4);
+    assert.equal(videos.length, 3);
+});
+
+function mapView() {
+    const context = vm.createContext({});
+    const source = file => readFileSync(path.join(root, file), 'utf8');
+    vm.runInContext(source('scene.js').split('let ctx,')[0] + '\n' +
+        source('canyon.js') + '\n' + source('units.js').replace('@@UNIT_INDEX@@', '[]'), context);
+    return context;
+}
+
+test('All five cameras land above the fight, with the wave inside the portrait frame', () => {
+    const map = mapView();
+    for (let i = 0; i < 5; i++) {
+        const view = map.flight(1, i, 0, 0);
+        const height = view.cam[1];
+        assert.ok(i === 4 ? height > 34 && height < 39 : height > 27 && height < 32);
+        if (i === 4) continue;
+        const wave = map.laneWave([0, 2, 1, 2][i], view.routeSeconds, view.routeSeconds);
+        for (const unit of wave) {
+            const [x, y] = view.project([unit.x, 1.25, unit.z]);
+            assert.ok(x > 26 && x < 374 && y > 195 && y < 490);
+        }
+    }
+});
+
+test('Roaming passes the river pit in five seconds and stays in farm lane for the entire orbit', () => {
+    const map = mapView();
+    assert.equal(vm.runInContext('routeSeconds[1]', map), 5);
+    const loop = vm.runInContext('orbitSeconds', map);
+    assert.equal(loop % 2, 0);
+    const farm = map.flight(1, 3, 0, 0);
+    let passed = false;
+    for (let step = 0; step <= (5 + loop) * 50; step++) {
+        const t = step / 50;
+        const view = map.flight(.46 + .54 * Math.min(1, t / 5), 1, 0, t, 1, 1, Math.max(0, t - 5));
+        assert.ok(view.look[2] > view.look[0]);
+        const distance = Math.hypot(view.look[0] - 29, view.look[2] - 37);
+        if (distance < 5) passed = true;
+        if (t >= 5) {
+            assert.ok(view.cam[1] > 27 && view.cam[1] < 32 && distance > 45);
+            assert.ok(Math.hypot(view.look[0] - farm.look[0], view.look[2] - farm.look[2]) < 3);
+        }
+    }
+    assert.ok(passed);
+});
+
+test('Each lane sends one group per side, settles in facing pairs and stays in combat', () => {
+    const map = mapView();
+    for (const lane of [0, 1, 2]) {
+        const duration = lane ? 7.5 : 6.5;
+        const wave = age => map.laneWave(lane, age, duration);
+        assert.equal(wave(0).length, 0);
+        let previous = 0;
+        for (let n = 0; n <= 240; n++) {
+            const current = wave(duration * n / 240);
+            assert.ok(current.length >= previous && current.length <= 6);
+            previous = current.length;
+        }
+        const positions = wave(duration);
+        assert.deepEqual(Array.from(positions, p => p.model), [0, 1, 0, 1, 2, 3]);
+        for (let k = 0; k < 6; k += 2) {
+            const a = positions[k], b = positions[k + 1];
+            const distance = Math.hypot(a.x - b.x, a.z - b.z);
+            assert.ok(k < 4 ? distance > 2 && distance < 3 : distance > 11);
+            assert.ok((b.x - a.x) * a.dx + (b.z - a.z) * a.dz > distance - .01);
+            assert.ok(a.dx * b.dx + a.dz * b.dz < -.99);
+        }
+        const striking = new Set(), hit = new Set(), firing = new Set();
+        for (let i = 0; i <= 180; i++) {
+            wave(duration + i / 24).forEach((p, j) => {
+                assert.equal(p.x, positions[j].x);
+                assert.equal(p.z, positions[j].z);
+                map.laneCombat(p, {strike:29, swingTime:p.j === 2 ? 4/3 : 1, reaction:15, hitTime:.5});
+                if (p.weight > 0 && p.frame < 29) striking.add(j);
+                if (p.flash > 0) hit.add(j);
+                if (p.bolt != null) firing.add(j);
+            });
+        }
+        assert.equal(striking.size, 6);
+        assert.equal(hit.size, 4);
+        assert.equal(firing.size, 2);
+        assert.equal(wave(300).length, 6);
+    }
+});
+
+test('AI answers go straight to follow-up, with a retry only after a transient failure', async () => {
+    const requests = [], elements = {};
+    const element = () => ({
+        children: [], addEventListener() {}, querySelectorAll() {return [];},
+        classList: {remove() {}}, removeAttribute() {}, setAttribute() {},
+        append(child) { this.children.push(child); },
+        replaceChildren(...children) { this.children = children; },
+    });
+    const $ = id => elements[id] ??= element();
+    const page = script('ask.js', {
+        $, window: {}, online: true, shortLink: false, location: {hash: '#test'},
+        document: {createElement: element},
+        start: async () => {}, makeButton: (label, click) => ({label, click}),
+        AbortController, setTimeout, clearTimeout,
+        async fetch(path, options) {
+            assert.equal(path, 'ask');
+            requests.push(JSON.parse(options.body));
+            if (requests.length === 2) return {ok: false, status: 503};
+            const value = {text: '一起打了 5 局。', queried: true, through: '12-18', turn: 'next'};
+            return {ok: true, text: async () => JSON.stringify({kind: 'done', value})};
+        },
+    });
+    await page.inquire('一起打了几局');
+    assert.deepEqual(requests[0], {q: '一起打了几局', scope: {}, turn: ''});
+    assert.equal($('question').placeholder, '接着问…');
+    const log = $('bodytext').children;
+    assert.deepEqual(log[0].children.map(b => b.textContent), ['一起打了几局','一起打了 5 局。']);
+    await page.inquire('其中几局是排位');
+    assert.equal(requests[1].turn, 'next');
+    assert.equal(log[1].children[2].label, '重试');
+    await log[1].children[2].click();
+    assert.deepEqual(requests[2], requests[1]);
+    assert.equal(log.length, 2);
+    assert.deepEqual(log[1].children.map(b => b.textContent), ['其中几局是排位','一起打了 5 局。']);
+    assert.equal($('send').disabled, false);
+});
+
+test('Guessing uses unique personal answers and scores a visit once', () => {
+    const page = script('quiz.js', {two:n=>String(n).padStart(2, '0')});
+    const hours = Array.from({length:24}, () => [0, 0]);
+    hours[23][0] = 3;
+    const rows = ['青', '绿', '蓝'].map((name, i) => ({name, icon:String(i), days:4-i, late:i, n:4-i}));
+    const sections = [
+        {first:{name:'绿',choices:['青','绿','蓝']}},
+        {rows,winner:1,tied:true,choices:[0,1,2]}, {}, {rows}, {hours},
+        {}, {run:[]}, {rows:[{...rows[2], label:'最高评分', time:'01.01 08:00'}]},
+        {rows:rows.map((p,i)=>({...p,first:{time:'01.0'+(i+1)+' 18:00'}}))}, {choice:[]}, {games:[]},
+    ];
+    const report = {personal:[1, 3, 7],shared:[2, 5, 12, 8],sections,summary:{n:9}};
+    const q = page.reportQuestions(report);
+    assert.equal(q[1].correct, 1);
+    assert.equal(q[2], undefined, 'hourly distribution is readable immediately');
+    assert.equal(q[3], undefined);
+    assert.equal(q[12], undefined, 'the teammate book never asks a question');
+    assert.equal(q[8], undefined, 'the calendar never asks who was first');
+    assert.equal(q[5].options[q[5].correct].name, '青');
+    assert.equal(q[7], undefined, 'three rarely used heroes cannot define a reliable MVP rate');
+    const state = {page:1, mode:'quiz', answers:{}};
+    const pool = {1:q[1],5:q[5]};
+    page.markAnswer(state, q, -2);
+    assert.equal(page.quizResult(state.answers).total, 0);
+    page.markAnswer(state, q, 1);
+    assert.equal(page.quizCaption(state, pool), '');
+    page.markAnswer(state, q, 0);
+    state.page = 5;
+    page.markAnswer(state, q, (q[5].correct+1)%3);
+    const result = page.quizResult(state.answers);
+    assert.equal(result.total, 2);
+    assert.equal(result.right, 1);
+    assert.equal(result.accuracy, '50%');
+    assert.equal(page.quizCaption(state, pool), '猜对 1 / 2 题 · 正确率 50%');
+    assert.equal(page.quizCaption({...state,mode:'direct'}, pool), '');
+    assert.equal(page.quizCaption({mode:'quiz',answers:{}}, {}), '');
+    hours[8][0] = 3;
+    sections[3] = {rows:[]};
+    const thin = page.reportQuestions(report);
+    assert.ok(!thin[2] && !thin[5] && !thin[12]);
+});
+
+test('Hero results compare rates and a streak compares lanes or consecutive picks', () => {
+    const page = script('quiz.js', {});
+    const rows = [
+        {name:'青',n:50,w:37,mvp:10}, {name:'蓝',n:35,w:20,mvp:9},
+        {name:'红',n:12,w:5,mvp:4}, {name:'紫',n:2,w:2,mvp:2},
+    ];
+    const run = Array.from('青蓝青青红蓝', (name,i) => ({name,lane:i%2?'中路':'游走'}));
+    const report = {personal:[3,6,7],shared:[],summary:{n:99}, sections:[
+        {},{rows}, {}, {rows:[]}, {}, {}, {run,guess:{who:'旧问题'}}, {rows:[{}]}, {}, {choice:[]}, {games:[]}
+    ]};
+    const q = page.reportQuestions(report);
+    assert.equal(q[3].options[q[3].correct].name, '青');
+    assert.equal(q[7].options[q[7].correct].name, '红');
+    assert.equal(q[7].options[q[7].correct].rate, 33.33);
+    assert.match(q[6].title, /中路和游走/);
+    assert.equal(q[6].options[q[6].correct].name, '一样多');
+    assert.equal(page.streakQuestion(run.slice(0,5)).options[page.streakQuestion(run.slice(0,5)).correct].name, '游走更多');
+    const same = run.map(r=>({...r,lane:'中路'}));
+    assert.equal(page.streakQuestion(same).correct, 1);
+    assert.equal(page.streakQuestion(same.slice(0,3)), undefined);
+    page.S = {guesses:{6:0},feedback:{key:6}};
+    assert.match(page.verdictText(q[6]), /答错了.*正确答案是一样多/);
+    page.S.guesses[6] = 2;
+    assert.match(page.verdictText(q[6]), /答对了.*一样多/);
+    rows[1] = {...rows[0],name:'蓝'};
+    assert.equal(page.reportQuestions(report)[3], undefined);
+    rows[2].n = 9;
+    assert.equal(page.reportQuestions(report)[7], undefined);
+});
+
+test('A curved horizontal swipe, a jittery button tap and a deliberate turn stay distinct', () => {
+    const page = script('gestures.js', {});
+    const pan = {};
+    page.trackAxis(pan, -21, 6);
+    assert.equal(page.finishGesture(pan, -53, 130), 'pan');
+    assert.equal(page.finishGesture(pan, -8, 133), 'cancel');
+    assert.equal(page.finishGesture(pan, -1, 0, true), 'cancel');
+    assert.equal(page.finishGesture({}, 41, 58), 'cancel');
+    assert.equal(page.finishGesture({}, 12, -62), 'cancel');
+    assert.equal(page.finishGesture({}, 12, -93), 'turn');
+    assert.equal(page.finishGesture({}, 40, 127), 'cancel');
+    const curl = {};
+    page.trackAxis(curl, 8, 18);
+    assert.equal(page.finishGesture(curl, 5, -150), 'cancel');
+    const hook = {};
+    page.trackAxis(hook, 1, 11);
+    page.trackAxis(hook, 24, 28);
+    assert.equal(page.finishGesture(hook, 1, 144), 'cancel');
+    assert.equal(page.finishGesture({}, 8, -10, true), 'tap');
+    assert.equal(page.finishGesture({}, 8, -10, false), 'cancel');
+    assert.equal(page.finishGesture({}, 3, -4), 'tap');
+    const wheel = {};
+    const send = (x, y, at, opts = {}) => page.wheelGesture(wheel, {deltaX:x,deltaY:y,...opts}, at);
+    assert.equal(send(18, -5, 0), null);
+    assert.equal(send(28, -52, 8).kind, 'pan');
+    assert.equal(send(0, -68, 94), null);
+    assert.equal(send(0, -68, 185), null);
+    assert.equal(send(0, 3, 520, {deltaMode:1}).kind, 'turn');
+    assert.equal(send(0, 100, 545), null);
+    assert.equal(send(0, -50, 910, {shiftKey:true}).kind, 'pan');
+    assert.equal(send(1, 28, 1300), null);
+    assert.equal(send(26, 14, 1320), null);
+    assert.equal(send(1, 118, 1340), null);
+    assert.equal(send(0, 84, 1680).kind, 'turn');
+    assert.equal(send(0, 84, 1810), null);
+});
+
+test('A sideways drag over a toolbar button cannot turn a page via a synthesized click', () => {
+    const listeners = {}, page = script('gestures.js', {performance:{now:()=>400}});
+    page.protectControls({addEventListener(type, listener){ listeners[type]=listener; }});
+    const target = {closest(){ return target; }};
+    const press = {target, pointerId:3, clientX:20, clientY:30};
+    let blocked = false;
+    const click = {target, detail:1, preventDefault(){}, stopImmediatePropagation(){blocked=true;}};
+    listeners.pointerdown(press);
+    listeners.pointermove({...press, clientX:65});
+    listeners.pointerup({...press, clientX:21});
+    listeners.click(click);
+    assert.ok(blocked);
+    blocked = false;
+    listeners.pointerdown(press);
+    listeners.pointerup({...press, clientY:32});
+    listeners.click(click);
+    assert.ok(!blocked);
+    listeners.pointerdown(press);
+    listeners.pointercancel(press);
+    listeners.click({...click, detail:0});
+    assert.ok(!blocked);
+});
+
+test('Match list intersects teammate, partner hero, lane, month and midnight', () => {
+    const m = script('matches.js', {});
+    const b = m.makeBook({
+        mode:['排位赛五排','巅峰赛'],hero:['甲','乙','丙'], mate:['同伴'], lane:['打野','中路'],
+        games:[
+            ['07.20 00:11',0,880,1,0,0,1,9,0,3,[[0,1]],155],
+            ['07.21 00:22',1,890,0,1,1,0,0,4,1,[],null],
+            ['08.22 15:18',0,780,1,0,0,0,6,4,7,[[0,2]],null],
+        ],
+    });
+    const scope = {hero:'甲',lane:'打野',mate:'同伴',partnerHero:'乙',month:7,hour:0};
+    const [game] = b.select(scope);
+    assert.equal(game.mode, '排位赛五排');
+    assert.equal(game.me.kills,9);
+    assert.equal(game.me.deaths,0);
+    assert.equal(game.me.assists,3);
+    assert.equal(b.at.get(game.time), game);
+    assert.equal(b.select({hour:0}).length, 2);
+    assert.equal(b.select({...scope, month:8}).length, 0);
+    assert.equal(b.select({mate:'同伴',partnerHero:'丙'}).length, 1);
+    assert.equal(m.makeBook().all.length, 0);
+});
+
+test('Team quizzes compare distinct extremes with enough shared games and opponent samples', () => {
+    const page = script('quiz.js', {});
+    const mates = ['绿','蓝','紫','青','黄','红'].map((name, i) => ({
+        name, icon:String(i), n:[20,11,20,16,9,1][i], w:[15,4,4,8,9,0][i], days:7,
+    }));
+    const report = {
+        summary:{n:82}, personal:[1], shared:[5,8,11,12],
+        sections:[{}, {rows:[],choices:[]}, {}, {rows:mates}, {}, {}, {run:[]}, {rows:[]}, {}, {choice:[]}, {games:[]}],
+    };
+    const opponents = new Map(mates.map((p, i) => [p.name, {
+        mean:[11,17,22,7,43,1][i],n:[15,10,16,12,9,1][i],
+    }]));
+    const q = page.reportQuestions(report,opponents);
+    const order = page.chapterQuestions(q,[5,8,11,12]);
+    assert.deepEqual(Array.from(order[5]), ['winsHigh','winsLow']);
+    assert.deepEqual(Array.from(order[11]), ['rivalHigh','rivalLow']);
+    assert.ok(!order[8].length && !order[12].length);
+    for (const [key,name] of Object.entries({winsHigh:'绿',winsLow:'紫',rivalHigh:'紫',rivalLow:'青'})) {
+        const obj = q[key];
+        assert.equal(obj.options[obj.correct].name, name);
+        assert.equal(new Set(obj.options.map(p=>p.name)).size, 3);
+        assert(obj.options.every(p=>p.sample >= 10));
+        if (key.startsWith('rival')) assert.match(obj.title, /对手的平均底蕴/);
+    }
+    const state = {mode:'quiz',page:5,answers:{}};
+    page.markAnswer(state,q,q.winsHigh.correct,'winsHigh');
+    page.markAnswer(state,q,(q.winsHigh.correct+1)%3,'winsHigh');
+    page.markAnswer(state,q,q.winsLow.correct,'winsLow');
+    assert.equal(page.quizResult(state.answers).right,2);
+    assert.equal(page.quizCaption(state,q),'');
+    // Visible ties are never settled by storage order or by unshown decimals.
+    mates[3].w=12;
+    opponents.get('蓝').mean=22.001;
+    const tied=page.reportQuestions(report,opponents);
+    assert.ok(!tied.winsHigh && !tied.rivalHigh && tied.winsLow && tied.rivalLow);
+    opponents.delete('青');
+    opponents.delete('紫');
+    const thin=page.reportQuestions(report,opponents);
+    assert.ok(!thin.rivalHigh && !thin.rivalLow);
+});
+
+test('Missing or invalid opponent power never enters the teammate mean', () => {
+    const m = script('matches.js',{});
+    const b = m.makeBook({
+        mode:['排位赛'],hero:['甲','乙'],lane:[],mate:['搭档'],
+        games:[31,21,0,null,-3].map((power,i)=>
+            ['03.01 10:0'+i,0,800,1,0,null,0,2,1,3,[[0,1]],power]),
+    });
+    assert.equal(b.opponents.get('搭档').n,2);
+    assert.equal(b.opponents.get('搭档').mean,26);
+});

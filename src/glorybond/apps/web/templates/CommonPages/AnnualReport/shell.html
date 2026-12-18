@@ -1,0 +1,74 @@
+<!doctype html><html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow,noarchive"><meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; form-action 'none'; base-uri 'none'">
+<meta name="theme-color" content="#dfedf0"><title>@@GAME@@ · 2026 @@TITLE@@</title>
+<link rel="icon" href="data:,">
+<style>
+@font-face{font-family:ClientButton;src:url('@@BUTTON@@') format('woff2');font-weight:400;font-display:swap}
+@font-face{font-family:Year;src:url('data:font/woff2;base64,@@FONT@@') format('woff2');font-weight:100 900;font-display:swap}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}html,body{margin:0;background:#e6f1f4;color:#153659;overflow:hidden;overscroll-behavior:none;font:15px Year,'PingFang SC','Microsoft Yahei',sans-serif}
+button,input,a{color:inherit;font:inherit}button,a{touch-action:manipulation;cursor:pointer;background:none;border:none;text-decoration:none;min-width:40px;min-height:40px;padding:0}
+:focus-visible{outline:2px solid #98701b;outline-offset:2px}button:disabled{opacity:.25;pointer-events:none}
+[hidden]{display:none!important}#world,#surface,#hitbox{position:fixed;inset:0;width:100%;height:100%;user-select:none;-webkit-user-select:none}
+#world{touch-action:none;overflow:hidden}#surface{display:block}#hitbox button{position:absolute;min-width:0;min-height:0;border-radius:5px}
+#hitbox button:hover{background:#ffffff24}#hitbox button:active{background:#fff5d955}nav,footer{position:absolute;display:flex;justify-content:space-between;align-items:center;left:50%;transform:translateX(-50%);width:min(calc(100% - 24px),var(--span));font-size:14px;height:41px}
+nav{top:max(4px,env(safe-area-inset-top),var(--top))}footer{bottom:max(4px,env(safe-area-inset-bottom),var(--bottom))}
+#sound,#ask,#prev,#next,#progress{display:flex;align-items:center;justify-content:center}
+#progress i{transform:rotate(45deg)}
+@@PANEL@@
+@@MATCH_STYLE@@
+.sr{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
+@media(max-height:560px) and (orientation:landscape){nav,footer{width:calc(100% - 46px)}#progress{height:40px}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}
+</style></head><body>
+<main id="world" data-intro aria-label="@@GAME@@的王者荣耀年报">
+<canvas id="surface" aria-hidden="true"></canvas><div id="hitbox"></div>
+<nav><div id="player"><img alt="" id="gameAvatar" hidden><span id="monogram" hidden></span><bdi>@@GAME@@</bdi></div>
+<button id="rounds" hidden>对局明细</button><button id="ask"><span>问 AI</span></button>
+<button id="sound" aria-label="开启声音" aria-pressed="false"></button></nav>
+<footer><button id="prev" aria-label="上一页">上一页</button><button id="progress" aria-label="选择章节"></button>
+<button id="next"><span>下一页</span></button></footer>
+<div class="sr" id="read" aria-live="polite"></div></main>
+<div id="failure" hidden role="alert">年报加载失败，请重新打开。</div>
+<dialog id="menu"><header>2026 年度战绩<button aria-label="关闭">×</button></header><div id="toc"></div>
+<p id="menuResult" hidden></p></dialog>
+<dialog id="askbox" aria-labelledby="asktitle">
+
+<header><span id="asktitle">问 AI</span><button aria-label="关闭" autofocus>×</button></header>
+<div id="bodytext" role="log" aria-label="对话" aria-live="polite" aria-relevant="additions"></div>
+<div id="chips"></div><div id="ideas" hidden></div>
+<form id="inquiry"><input type="text" id="question" maxlength="160" placeholder="想问点什么？" autocomplete="off" enterkeyhint="send" aria-label="输入问题" required><button id="send">发送</button></form>
+</dialog>
+<dialog id="matchList" class="matches" aria-labelledby="matchTitle">
+<header><span id="matchTitle">对局明细</span><button aria-label="关闭">×</button></header>
+<div id="matchModes" role="group" aria-label="按比赛类型筛选"></div>
+<div id="matchResults" class="matchScroll" tabindex="0"></div>
+</dialog>
+<dialog id="battle" aria-labelledby="battleTitle">
+<header class="sr"><span id="battleTitle">对局详情</span><button id="battleBack">返回</button></header>
+<div id="battleBody"></div>
+</dialog>
+<dialog id="roster" aria-labelledby="rosterTitle">
+<header><span id="rosterTitle">上场英雄 · @@COUNT@@ 位</span><button aria-label="关闭" autofocus>×</button></header>
+<div id="rosterTools"><input type="search" id="filterHero" maxlength="16" placeholder="搜英雄名" aria-label="搜英雄名" autocomplete="off">
+<div id="sortHeroes" role="group" aria-label="降序排列"><button data-by="n">出场</button><button data-by="w">胜场</button><button data-by="mvp">MVP</button></div></div>
+<p id="noHero" role="status" hidden>今年没有这位英雄的出场记录</p><div id="rosterList"></div></dialog>
+<dialog id="squadBook" aria-labelledby="squadTitle">
+<header id="squadTitle">一起打过<button aria-label="关闭">×</button></header>
+<div id="mateTab" aria-label="搭档排序"><button data-by="n">场次</button><button data-by="w">胜场</button><button data-by="rate">胜率</button><button data-by="power">对手底蕴</button><button data-by="days">天数</button><button data-by="theirs">MVP</button></div>
+<div id="mateList"></div><p id="teamNote"></p></dialog>
+<dialog id="poster"><header>年度海报<button aria-label="关闭">×</button></header><div id="paper"><img alt="@@GAME@@年度战绩海报" id="saved"></div><a id="download" download="@@GAME@@-@@TITLE@@-2026.png">保存图片</a><p>手机上也可以长按海报保存</p></dialog>
+<script type="application/json" id="data">@@DATA@@</script>
+<script type="text/plain" id="relief">@@RELIEF@@</script>
+<script type="text/plain" id="roaming">@@ROAM@@</script>
+<script type="application/json" id="duels">@@DUELS@@</script>
+<script type="text/plain" id="descent">@@DESCENT@@</script>
+<script type="text/plain" id="license">@@LIC@@</script>
+<script>
+'use strict';
+const strokes=@@BRUSH@@;
+const files=@@FILES@@;
+const sounds=@@SOUNDS@@;
+@@CODE@@
+</script></body></html>

@@ -1160,6 +1160,37 @@
       }
     },
     {
+      "id": "games_annual",
+      "title": "个人年度战报",
+      "parent": "games",
+      "summary": "2026 个人年度战报的领取、同队统计、常用英雄、海报和网页战绩追问。",
+      "keywords": [
+        "年报",
+        "年度战报",
+        "年度报告",
+        "年度回顾",
+        "同队簿"
+      ],
+      "code": [
+        {
+          "path": "src/glorybond/apps/qq/handlers/annual.py",
+          "symbol": "handle"
+        },
+        {
+          "path": "src/glorybond/storage/annual_reports.py",
+          "symbol": "Bundle.for_sender"
+        },
+        {
+          "path": "src/glorybond/features/game/annual_questions.py",
+          "symbol": "Snapshot.narrow"
+        }
+      ],
+      "document": {
+        "path": "docs/manual/chapters/games.md",
+        "heading": "个人年度战报"
+      }
+    },
+    {
       "id": "games_2",
       "title": "群体排行与巅峰排行",
       "parent": "games",

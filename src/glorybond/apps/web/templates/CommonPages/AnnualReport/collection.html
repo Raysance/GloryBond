@@ -1,0 +1,44 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow"><meta http-equiv="Content-Security-Policy" content="default-src 'none';img-src data:;style-src 'unsafe-inline';script-src 'unsafe-inline';base-uri 'none';form-action 'none'">
+<title>2026 · 王者年度战报</title><style>
+*{box-sizing:border-box}body{margin:0;color:#173858;font:15px "PingFang SC","Microsoft YaHei",sans-serif;min-height:100vh;background:radial-gradient(ellipse at 72% 0,#fff3d7 0,transparent 57%),linear-gradient(160deg,#d8ebf8,#eff5f5 45%,#f7f4ed) fixed}
+main{max-width:930px;margin:auto;padding:62px 26px}header{display:flex;justify-content:space-between;align-items:end;gap:18px;flex-wrap:wrap;margin-bottom:32px}
+small{display:block;letter-spacing:.17em;color:#856030;font-weight:600;font-size:13px}h1{font-size:clamp(33px,5.3vw,52px);letter-spacing:.032em;margin:8px 0 0;font-family:"STSong","Songti SC",serif}
+input{font:inherit;border:0;border-bottom:1px solid #6e90a9;background:transparent;color:#153755;min-width:235px;padding:13px 4px;outline-offset:3px}
+#grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));column-gap:44px}
+a{display:flex;align-items:center;padding:17px 4px;gap:16px;text-decoration:none;color:inherit;border-bottom:1px solid #8eacbf60;min-width:0}
+a:hover{background:#fff7}a:active{transform:translateY(2px)}img{border:2px solid #fff;outline:1px solid #c3a165;border-radius:50%;width:48px;height:48px;object-fit:cover}
+a div{min-width:0;flex:1}strong,span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+strong{font-size:18px;font-weight:650}span{color:#62798d;margin-top:5px;font-size:12.5px}em{font-style:normal;font-size:14px;color:#245974}
+i{color:#997339;font:26px Georgia}p{text-align:center;margin:48px 0;color:#4e6475}@media(max-width:600px){main{padding:36px 21px}input{width:100%}header{margin-bottom:15px}}
+article{display:flex;align-items:stretch;min-width:0}article>a:first-child{flex:1}a.offline{font-size:12px;color:#59778a;padding-inline:10px}a.offline:hover{color:#173858}
+</style></head><body><main><header><div><small>2026　·　王者荣耀</small><h1>年度战报</h1></div><input type="search" id="search" placeholder="搜游戏名、昵称或缩写" aria-label="查找角色" autocomplete="off"></header>
+<section id="grid"></section><p hidden id="empty">没有找到这位玩家</p></main>
+<script type="application/json" id="roles">@@ROLES@@</script><script>
+const q=document.getElementById('search'),grid=document.getElementById('grid')
+const people=JSON.parse(document.getElementById('roles').textContent)
+function show(){
+ const term=q.value.replace(/\s/g,'').toLocaleLowerCase()
+ const rows=people.filter(v=>[v.nick,v.player,v.url?new URL(v.url).searchParams.get('key'):''].some(n=>n.replace(/\s/g,'').toLocaleLowerCase().includes(term)))
+ document.getElementById('empty').hidden=rows.length>0
+ grid.replaceChildren(...rows.map(v=>{
+  const tag=(t,text)=>{const el=document.createElement(t);if(text)el.textContent=text;return el}
+  const a=tag('a'),img=tag('img'),wrap=tag('div')
+  const row=tag('article'),live=v.url&&navigator.onLine!==false
+  a.href=live?v.url:v.href;img.src=v.icon;img.alt=''
+  wrap.append(tag('strong',v.nick),tag('span',v.hero))
+  a.append(img,wrap,tag('em',v.matches+' 局'),tag('i','›'));row.append(a)
+  if(live){
+    const offline=tag('a','离线')
+    offline.href=v.href;offline.className='offline';offline.setAttribute('aria-label',v.nick+'的离线年报')
+    row.append(offline)
+  }
+  return row
+ }))
+}
+q.addEventListener('input',show)
+q.addEventListener('keydown',e=>{if(e.key==='Enter'&&grid.childElementCount===1)grid.querySelector('a').click()})
+window.addEventListener('online',show)
+window.addEventListener('offline',show)
+show()
+</script></body></html>

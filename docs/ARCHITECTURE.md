@@ -27,6 +27,8 @@ src/glorybond/
 
 `apps` 处理渠道输入、身份、权限和交付；`features` 组织用户功能；`integrations` 处理外部协议。比如分享 B站视频由 `apps/qq/handlers/bili_video.py` 接收，经业务门面调用 `integrations/bili_media.py`，文件由 `storage/files.py` 缓存，最后沿 QQ 消息出口发送。订阅使用同一条下载与交付路径。
 
+[2026 年度战报](web/annual.md)的 QQ 入口 `apps/qq/handlers/annual.py` 根据当前 QQ 绑定返回短链接或邀请，`apps/web/annual.py` 校验清单的分享范围、角色开关和旧邀请，提供年报、素材和独立的只读查询。`features/game/annual_dialog.py`、`annual_cache.py`、`annual_questions.py` 分别管理短期会话、按角色加载与战绩问答。`storage/annual_reports.py` 校验发布包和访问范围，`storage/annual_archive.py` 用固定的只读查询生成个人投影。离线检查见 `tools/maintenance/annual_reports.py`。
+
 `agent` 与 `accounts` 不依赖 NoneBot 启动。真正注册机器人事件和定时任务的入口是 `glorybond.apps.qq.plugin`，导入包目录本身不会启动机器人。Web 模板继续使用已有 HTML/CSS/JS，不引入前端构建系统。现有业务门面继续保留稳定调用接口，避免在移动目录时同时改变业务规则。
 
 QQ 的 `dump_today` 保存当批战绩后，`features/game/battle_analysis.py` 通过既有门面将合格对局去重入队。入队完成后才激活批次。`apps/qq/scheduler.py` 的 `battle_analysis_archive` 每五分钟最多处理一局，`storage/battle_analysis.py` 持久化时隙和本批暂停状态，`storage/sql/battle_analysis.sql` 幂等升级队列表。营地对局号使用原始字符串，整数主键仅用于定位。旧队列不重放。原始 JSONB 保留在私有库，AI、模型 SQL 和 Web 均不增加回顾入口。
