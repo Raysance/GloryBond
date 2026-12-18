@@ -1,9 +1,13 @@
 """Steam Web API adapters."""
 
 import json
+import logging
 import re
+from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
 
 from glorybond.integrations.proxy import clash_request
+from glorybond.time import monotonic_seconds
 
 
 _APP_ICON_ROOT = "https://shared.fastly.steamstatic.com/community_assets/images/apps/"
@@ -98,6 +102,154 @@ def steam_api_user_status(api_key, steam_id):
         player = players[0]
         return player
     return {}
+
+
+_TOKEN_CACHE = {}
+_TOKEN_LOCK = Lock()
+_KV_PAIR = re.compile(r'\s*"([a-zA-Z0-9_:.-]{1,64})"\s+"((?:[^"\\]|\\.){0,512})"\s*')
+_VARIABLE = re.compile(r"%([a-zA-Z0-9_:]+)%")
+_TOKEN = re.compile(r"\{(#[a-zA-Z0-9_]+)\}")
+_UNSAFE = re.compile(
+    r"\[CQ:|://|www\.|(?:\d{1,3}\.){3}\d{1,3}|\d{12,}|[{}<>\x00-\x1f\u202a-\u202e\u2066-\u2069]", re.I)
+
+
+def _rich_fields(raw):
+    """Steam returns a single flat, quoted KeyValues block, not JSON."""
+    if not isinstance(raw, str) or len(raw) > 16384:
+        return {}
+    fields = {}
+    for line in raw.splitlines():
+        match = _KV_PAIR.fullmatch(line)
+        if match:
+            name, value = match.groups()
+            fields[name.lower()] = re.sub(r'\\(["\\])', r'\1', value).strip()
+    return fields
+
+
+def _presence_request(method, api_key, **params):
+    response = clash_request("GET", f"https://api.steampowered.com/{method}/v1/",
+                             params={"key": api_key, **params}, timeout=3, allow_redirects=False)
+    response.raise_for_status()
+    return response.json()["response"]
+
+
+def _presence_tokens(api_key, appid):
+    """Cache only public per-game translations, never account data or credentials."""
+    with _TOKEN_LOCK:
+        cached = _TOKEN_CACHE.get(appid)
+        if cached and cached[0] > monotonic_seconds():
+            return cached[1]
+    try:
+        data = _presence_request("ICommunityService/GetAppRichPresenceLocalization", api_key,
+                                 appid=appid, language="schinese")
+        if str(data.get("appid")) != appid:
+            return {}
+        languages = {entry["language"]: entry.get("tokens", []) for entry in data.get("token_lists", [])}
+        tokens = {item["name"].lower(): item["value"]
+                  for lang in ("english", "schinese") for item in languages.get(lang, [])
+                  if isinstance(item.get("name"), str) and isinstance(item.get("value"), str)
+                  and len(item["value"]) <= 512}
+    except Exception as exc:
+        logging.warning("ONLINE_STEAM_TRANSLATION_FAILED: %s", type(exc).__name__)
+        return {}
+    with _TOKEN_LOCK:
+        if len(_TOKEN_CACHE) >= 64:
+            _TOKEN_CACHE.pop(next(iter(_TOKEN_CACHE)))
+        _TOKEN_CACHE[appid] = (monotonic_seconds() + 6 * 3600, tokens)
+    return tokens
+
+
+def _presence_text(fields, tokens):
+    # Only game state may be substituted. Never expand connection or identity fields.
+    def variable(match):
+        key = match[1].lower()
+        if key.removeprefix("game:") not in {
+            "mode", "gamemode", "state", "gamestatus", "map", "mapname", "currentmap", "score",
+            "qmmflags", "hero", "character", "act", "ascension", "dreadstreak", "level", "difficulty",
+            "chapter", "round", "stage", "class", "region", "players", "maxplayers", "time", "phase",
+        }:
+            raise ValueError
+        value = fields[key]
+        if _UNSAFE.search(value) or "%" in value or len(value) > 80:
+            raise ValueError
+        return value
+
+    # Resolve %variables% before {#dynamic_tokens}, with bounded recursive expansion.
+    budget = 32
+
+    def resolve(name, depth=0):
+        nonlocal budget
+        budget -= 1
+        if depth > 6 or budget < 0:
+            raise ValueError
+        text = _VARIABLE.sub(variable, tokens[name.lower()])
+        text = _TOKEN.sub(lambda m: resolve(m[1], depth + 1), text)
+        if len(text) > 256 or _UNSAFE.search(text) or _VARIABLE.search(text):
+            raise ValueError
+        return text.strip()
+
+    try:
+        text = resolve(fields["steam_display"])
+        if text:
+            return text
+    except (KeyError, ValueError):
+        pass
+
+    def plain(*keys):
+        for key in keys:
+            value = fields.get(key, "")
+            if value and len(value) <= 96 and not value.startswith("#") and not _UNSAFE.search(value):
+                return value
+        return ""
+
+    return plain("status") or " · ".join(filter(None, (
+        plain("game:mode", "gamemode", "mode"), plain("game:map", "mapname", "map"),
+        plain("game:score", "score"))))
+
+
+def steam_api_rich_presence(api_key, playing):
+    """Enrich visible, currently playing accounts only. A failed batch is optional."""
+    ids = [sid for sid in playing if re.fullmatch(r"[1-9][0-9]{0,19}", sid)]
+    found = {}
+    for start in range(0, len(ids), 100):
+        batch = ids[start:start + 100]
+        try:
+            data = _presence_request("IPlayerService/GetPlayerLinkDetails", api_key,
+                                     input_json=json.dumps({"steamids": batch}, separators=(",", ":")))
+            for account in data["accounts"]:
+                if not isinstance(account, dict):
+                    continue
+                public, private = account.get("public_data"), account.get("private_data")
+                if not isinstance(public, dict) or not isinstance(private, dict) or private.get("game_is_private"):
+                    continue
+                sid = str(public.get("steamid"))
+                if sid not in batch or str(private.get("game_id")) != playing[sid]:
+                    continue
+                fields = _rich_fields(private.get("rich_presence_kv"))
+                if fields:
+                    found[sid] = fields
+        except Exception as exc:
+            # Transport exceptions can contain the full key-bearing request URL.
+            logging.warning("ONLINE_STEAM_PRESENCE_FAILED: %s", type(exc).__name__)
+
+    apps = {playing[sid] for sid, fields in found.items() if fields.get("steam_display", "").startswith("#")}
+    translations = {}
+    if apps:
+        with ThreadPoolExecutor(max_workers=min(4, len(apps))) as pool:
+            jobs = {app: pool.submit(_presence_tokens, api_key, app) for app in apps}
+            translations = {app: job.result() for app, job in jobs.items()}
+    results = {}
+    for sid, fields in found.items():
+        group = fields.get("steam_player_group", "")
+        size = fields.get("steam_player_group_size", "")
+        results[sid] = {
+            "detail": _presence_text(fields, translations.get(playing[sid], {})),
+            "group": group if group.lower() not in ("0", "-1", "none", "null") else "",
+            "size": int(size) if re.fullmatch(r"[1-9][0-9]{0,5}", size) else None,
+        }
+    return results
+
+
 def steam_api_recent_games(api_key, steam_id):
     """
     获取指定用户最近14天玩过的游戏及总时长

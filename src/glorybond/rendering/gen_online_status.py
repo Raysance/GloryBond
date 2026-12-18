@@ -38,7 +38,7 @@ def _panel(card, top, rows, icon, *, steam=False):
     return top + TITLE
 
 
-def _player(card, player, y, images, *, width):
+def _player(card, player, y, images, *, width, second_line=False):
     rank = player.get("job") or ""
     avatar = images.get(player.get("avatar"))
     if avatar is not None:
@@ -47,7 +47,8 @@ def _player(card, player, y, images, *, width):
         card.dot(AVATAR_X, y, 44, "#edf2f7")
         card.dot(AVATAR_X, y - 12, 12, "#90a4bb")
         card.box(AVATAR_X - 22, y + 4, 44, 18, "#90a4bb", 9)
-    card.text(NAME_X, y - 23 if rank else y, player["name"] or "未知玩家", 39, ui.INK, 570, limit=width)
+    card.text(NAME_X, y - 23 if rank or second_line else y, player["name"] or "未知玩家",
+              39, ui.INK, 570, limit=width)
     if rank:
         card.text(NAME_X, y + 27, rank, 30, ui.GREY, 450, limit=width)
 
@@ -84,17 +85,32 @@ def _match(card, match, top, images):
 
 def _steam_row(card, user, y, images):
     game = user.get("game") or ("游戏中" if user.get("appid") else "")
-    _player(card, user, y, images, width=350 if game else 700)
+    detail = user.get("detail")
+    label = user.get("group_label")
+    span = user.get("group_span", 1)
+    if span > 1:
+        card.box(1002, y - 30, 6, (span - 1) * ROW + 60, BLUE, 3)
+    _player(card, user, y, images, width=350 if game else 700, second_line=bool(detail))
     if not game:
         card.text(1110, y, "在线", 35, ui.GREY, 490, "r")
         return
     art = images.get(user.get("icon"))
-    right = 1110
+    right = GAME_RIGHT if span != 1 else 1110
     if art is not None:
         _app_icon(card, art, ICON_X - 44, y, 88)
         right = GAME_RIGHT
     title = " ".join(game.split())[:128]
     width = right - 574
+    if detail or label:
+        size = 35 if card.font(35, 530).getlength(title) <= width * ui.SCALE else 31
+        card.text(right, y - 23, title, size, BLUE, 530, "r", width)
+        detail_width = right - NAME_X
+        if label:
+            card.text(right, y + 27, label, 30, BLUE, 510, "r")
+            detail_width -= card.font(30, 510).getlength(label) / ui.SCALE + 32
+        if detail:
+            card.text(NAME_X, y + 27, detail, 30, ui.GREY, 450, limit=detail_width)
+        return
     if card.font(35, 530).getlength(title) <= width * ui.SCALE:
         card.text(right, y, title, 35, BLUE, 530, "r", width)
         return
@@ -143,7 +159,7 @@ def render(matches, idle, steam, images, *, platform_icons, checked, friends_onl
         top = y + PAD + ui.GAP
     if steam:
         y = _panel(card, top, len(steam), platform_icons.get("steam"), steam=True)
-        for user in sorted(steam, key=lambda row: not (row.get("game") or row.get("appid"))):
+        for user in steam:
             _steam_row(card, user, y + ROW / 2, images)
             y += ROW
         top = y + PAD + ui.GAP

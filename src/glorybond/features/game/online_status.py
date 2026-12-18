@@ -273,8 +273,88 @@ def _online_image(matches, idle, steam, *, friends_only, partial):
     return files.save_online_status_image(image)
 
 
+def _steam_online(executor, with_image, errors):
+    """Collect summaries while Camp runs, then ask only for the games visible here."""
+    from glorybond.integrations import api
+
+    def summary(steam_id):
+        return api.steam_api_user_status(confs["Steam"]["api_key"], steam_id)
+
+    pending = {}
+    for name, steam_id in steam_userlist.items():
+        sid = str(steam_id)
+        if sid not in pending:
+            pending[sid] = (name, executor.submit(summary, steam_id))
+
+    players = {}
+    for sid, (name, future) in pending.items():
+        try:
+            result = future.result()
+            if not result or str(result.get("steamid", sid)) != sid:
+                continue
+            game = str(result.get("gameextrainfo") or "").strip()
+            appid = str(result.get("gameid") or "")
+            if not (appid.isascii() and appid.isdigit() and len(appid) <= 10 and 0 < int(appid) < 2**32):
+                appid = ""
+            if result.get("personastate", 0) > 0 or game or appid:
+                players[sid] = {
+                    "name": result.get("personaname") or name,
+                    "avatar": api.steam_avatar_url(result) if with_image else None,
+                    "game": game, "appid": appid,
+                }
+        except Exception as exc:
+            errors.append(_zfunc_call("_build_traversal_error", "online.steam_status", name,
+                                      {"steam_id": sid}, exc))
+
+    playing = {sid: row["appid"] for sid, row in players.items() if row["appid"]}
+    presence = {}
+    if playing:
+        try:
+            presence = api.steam_api_rich_presence(confs["Steam"]["api_key"], playing)
+        except Exception as exc:
+            logging.warning("ONLINE_STEAM_PRESENCE_FAILED: %s", type(exc).__name__)
+
+    # A group may represent a server, party or match. Never group by title or count.
+    groups = {}
+    for sid, row in players.items():
+        info = presence.get(sid, {})
+        group = info.get("group")
+        key = (row["appid"], group) if group else (sid,)
+        row["detail"] = info.get("detail", "")
+        groups.setdefault(key, []).append((row, info.get("size")))
+
+    rows = []
+    for members in groups.values():
+        sizes = {size for _, size in members if size}
+        size = next(iter(sizes)) if len(sizes) == 1 else None
+        label = f"组内 {size} 人" if size and size >= len(members) else ""
+        for index, (row, _) in enumerate(members):
+            row["group_label"] = label
+            row["group_span"] = len(members) if index == 0 else 0
+            rows.append(row)
+    return sorted(rows, key=lambda row: not (row["game"] or row["appid"]))
+
+
+def _steam_text(rows):
+    lines = [f"Steam 在线 {len(rows)} 人", "─────────────"]
+    for row in rows:
+        game = row["game"] or ("游戏中" if row["appid"] else "")
+        if not game:
+            lines.append(f"💤 {row['name']}  在线")
+            continue
+        label = row["group_label"]
+        if row["group_span"] > 1:
+            lines.append(f"🎮 {game}  ·  {label or '同组'}")
+        if row["group_span"] == 1:
+            line = f"🎮 {row['name']}  {game}" + (f"  ·  {label}" if label else "")
+        else:
+            line = f"   • {row['name']}"
+        lines.append(line + (f"  {row['detail']}" if row["detail"] else ""))
+    return "\n".join(lines)
+
+
 def online_process(*, use_client=None, with_image=False):
-    from glorybond.integrations.api import steam_api_user_status, steam_avatar_url, wzry_role_icon_url
+    from glorybond.integrations.api import wzry_role_icon_url
 
     enabled = bool(player_client_config.get("enabled", False))
     use_client = enabled if use_client is None else bool(use_client and enabled)
@@ -308,14 +388,10 @@ def online_process(*, use_client=None, with_image=False):
             params.update(roleName=player["name"], shortRoleJobName=player["job"])
             return player, None, [_zfunc_call("_build_traversal_error", "online.btlist", realname, params, error)]
 
-    def process_steam_user(steam_id):
-        return steam_api_user_status(confs["Steam"]["api_key"], steam_id)
-
     total_online_count = 0
     battle_groups = {}
     matches = []
     idle_users = []
-    steam_online_users = []
     traversal_errors = []
     client_message, client_failed = "", False
     names = selected_players(userlist, 'online')
@@ -325,11 +401,7 @@ def online_process(*, use_client=None, with_image=False):
             executor.submit(process_user, realname): ("wzry", realname)
             for realname in names
         }
-        for realname, steam_id in steam_userlist.items():
-            future_to_user[executor.submit(process_steam_user, steam_id)] = (
-                "steam",
-                realname,
-            )
+        steam_online_users = _steam_online(executor, with_image, traversal_errors)
 
         # All lookups are already running. Keep the configured order within a group.
         for future, (request_type, realname) in future_to_user.items():
@@ -375,35 +447,6 @@ def online_process(*, use_client=None, with_image=False):
                     group["players"].append(player)
                 else:
                     idle_users.append(player)
-            elif request_type == "steam":
-                steam_id = steam_userlist.get(realname)
-                try:
-                    result = future.result()
-                    if result:
-                        state = result.get("personastate", 0)
-                        game = str(result.get("gameextrainfo") or "").strip()
-                        appid = str(result.get("gameid") or "")
-                        if not (appid.isascii() and appid.isdigit() and len(appid) <= 10 and 0 < int(appid) < 2**32):
-                            appid = ""
-                        if state > 0 or game or appid:
-                            steam_online_users.append(
-                                {
-                                    "name": result.get("personaname", realname),
-                                    "avatar": steam_avatar_url(result) if with_image else None,
-                                    "game": game,
-                                    "appid": appid,
-                                }
-                            )
-                except Exception as error:
-                    traversal_errors.append(
-                        _zfunc_call(
-                            "_build_traversal_error",
-                            "online.steam_status",
-                            realname,
-                            {"steam_id": steam_id},
-                            error,
-                        )
-                    )
 
     message = ""
     if total_online_count or steam_online_users:
@@ -426,14 +469,7 @@ def online_process(*, use_client=None, with_image=False):
         if steam_online_users:
             if total_online_count:
                 message = message.rstrip("\n") + "\n\n"
-            message += f"Steam 在线 {len(steam_online_users)} 人\n─────────────\n"
-            for user in steam_online_users:
-                if user.get("game"):
-                    message += f"🎮 {user['name']}  {user['game']}\n"
-                elif user["appid"]:
-                    message += f"🎮 {user['name']}  游戏中\n"
-                else:
-                    message += f"💤 {user['name']}  在线\n"
+            message += _steam_text(steam_online_users)
         message = message.rstrip("\n")
     else:
         message = "在线查询暂时失败" if client_failed or traversal_errors else "🐟🐟无人在线"

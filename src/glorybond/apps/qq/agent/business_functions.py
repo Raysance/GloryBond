@@ -81,7 +81,8 @@ def build_hok_function_catalog(functions, *, player_keys, player_aliases=None, o
         return FunctionOutput(text="\n".join(filter(None, [value.get("text"), value.get("commentary")]))
             if value.get("found") else "该日期没有代表局", images=[value["image_path"]] if value.get("image_path") else [])
 
-    add("online_process", "查询配置玩家的王者与Steam在线状态；部分数据源失败会明确提示", "players",
+    add("online_process", "查询登记玩家的王者与 Steam 在线状态。Steam 按游戏提供的资料显示模式、进度和组内人数。"
+        "同组可能指同一服务器，不能据此判断组队关系。缺少人数时不能推断单人游玩。", "players",
         project=lambda value: FunctionOutput(text=(value[0] + ("\n部分数据源查询失败" if value[1] else ""))
             if isinstance(value, tuple) else str(value)))
     add("player_status_process", "查询指定登记玩家的王者当前在线/游戏状态和上次离线时间（上次下线，营地资料）；"
