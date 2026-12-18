@@ -183,7 +183,8 @@ def _canvas(params, theme, body):
     ax = fig.add_axes([0.14, bottom / height, right - 0.14, (top - bottom) / height])
     ax.spines[:].set_visible(False)
     ax.tick_params(length=0, pad=9)
-    ax.grid(axis="x" if params["kind"] == "bar" else "y", color=theme["text"], alpha=0.12, linewidth=0.7)
+    if params["kind"] != "bar":
+        ax.grid(axis="y", color=theme["text"], alpha=0.12, linewidth=0.7)
     return fig, ax
 
 
@@ -244,73 +245,104 @@ def _legend(ax, count, icons):
     _portrait_ticks(ax, legend.get_texts(), icons, 19)
 
 
-def _bar(frame, p, theme, ax):
-    if len(frame) > 30:
-        raise ValueError("条形图最多30条，请在查询中明确筛选")
+def _bar(frame, p, theme, ax, rows_per_column):
     values = _numeric(frame, p["y"])
-    names = ["\n".join(_wrap(ax.figure, str(v), 145, 13)) for v in frame[p["x"]]]
     unit = p.get("unit", "")
     icons = p["portraits"].get(p["x"], {})
     labels = [_number(v, unit) for v in values]
     annotate = p.get("annotate", True)
-    # Signed data keeps its zero axis. For a one-sided comparison, put the
-    # labels in a single column and keep a common scale across the tracks.
     tracks = annotate and values.min() >= 0
-    ax.set_yticks(range(len(frame)), names, fontsize=13, color=theme["text"])
-    ax.set_ylim(len(frame) - 0.5, -0.5)
+    split = len(frame) > rows_per_column
     box = ax.get_position()
     fig = ax.figure
-    label_width = max(
-        (t.get_window_extent().width for t in ax.get_yticklabels() if t.get_text() not in icons),
+    width, height_pt = fig.get_size_inches() * 72
+    margin = 1 - box.x1
+    gap = 44 / width if split else 0
+    column_width = (1 - 2 * margin - gap) / (2 if split else 1)
+    name_size = 12 if split else 13
+    names = ["\n".join(_wrap(fig, str(v), 110 if split else 145, name_size)) for v in frame[p["x"]]]
+    # Measure both columns together: identical values must occupy identical
+    # lengths, including when only one column contains a text fallback.
+    name_width = max(
+        (
+            _text_width(fig, line, name_size)
+            for name in names
+            if name not in icons
+            for line in name.splitlines()
+        ),
         default=0,
     )
-    left = max(box.x0, label_width / fig.bbox.width + 0.09)
-    bottom = box.y0
-    right = box.x1
-    top = box.y1
-    height_pt = fig.get_figheight() * 72
+    if split:
+        indent = max(44, name_width + 12) / width
+    else:
+        indent = max(box.x0, name_width / width + 0.09) - margin
+    bottom, top = box.y0, box.y1
+    reserve = 0
+    headings = tracks and (p.get("x_label") or p.get("y_label"))
     if tracks:
-        number_width = max(_text_width(fig, label, 20, "bold") for label in labels)
-        scale = min(1, 200 / number_width)
-        label_size = 20 * scale
-        right -= max(0.142, (number_width * scale + 24) / (fig.get_figwidth() * 72))
+        label_size = 15 if split else 20
+        number_width = max(_text_width(fig, label, label_size, "bold") for label in labels)
+        scale = min(1, (86 if split else 200) / number_width)
+        label_size *= scale
+        reserve = max(50 if split else 102, number_width * scale + (12 if split else 24)) / width
         maximum = 100 if unit.strip() in ("%", "％") and values.max() <= 100 else values.max() or 1
-        ax.set_xlim(0, maximum)
-        ax.set_axis_off()
-        if p.get("x_label") or p.get("y_label"):
+        if headings:
             top -= 23 / height_pt
-            for x, label, align in [
-                (1 - box.x1, p.get("x_label") or p["x"], "left"),
-                (box.x1, p.get("y_label") or p["y"], "right"),
-            ]:
-                fig.text(
-                    x,
-                    box.y1 - 8 / height_pt,
-                    label,
-                    va="center",
-                    ha=align,
-                    color=theme["muted"],
-                    fontsize=12,
-                )
     else:
         bottom += 52 / height_pt
-        _portrait_ticks(ax, ax.get_yticklabels(), icons, 24, vertical=True)
-        ax.tick_params(axis="y", pad=14)
-        ax.xaxis.set_major_locator(MaxNLocator(nbins=6))
         lo, hi = min(0.0, values.min()), max(0.0, values.max())
         pad = (hi - lo or 1) * (0.18 if annotate else 0.04)
-        ax.set_xlim(lo - (pad if lo < 0 else 0), hi + (pad if values.max() >= 0 else 0))
-        ax.axvline(0, color=theme["muted"], linewidth=0.8, alpha=0.5)
-        ax.set_xlabel(p.get("y_label") or p["y"])
-    ax.set_position([left, bottom, right - left, top - bottom])
+
+    axes = [ax]
+    if split:
+        axes.append(fig.add_axes(box.bounds))
+        fig.add_artist(
+            mpl.lines.Line2D(
+                [0.5, 0.5], [box.y0, box.y1], transform=fig.transFigure, color=theme["grid"], lw=0.7
+            )
+        )
+    for column, chart in enumerate(axes):
+        start = column * rows_per_column
+        left = margin + column * (column_width + gap)
+        chart.set_position([left + indent, bottom, column_width - indent - reserve, top - bottom])
+        chart.set_ylim(rows_per_column - 0.5, -0.5)
+        if tracks:
+            chart.set_xlim(0, maximum)
+            chart.set_axis_off()
+            if headings:
+                for x, label, align in [
+                    (left, p.get("x_label") or p["x"], "left"),
+                    (left + column_width, p.get("y_label") or p["y"], "right"),
+                ]:
+                    fig.text(
+                        x,
+                        box.y1 - 8 / height_pt,
+                        label,
+                        va="center",
+                        ha=align,
+                        color=theme["muted"],
+                        fontsize=12,
+                    )
+        else:
+            ticks = names[start : start + rows_per_column]
+            chart.set_yticks(range(len(ticks)), ticks, fontsize=name_size, color=theme["text"])
+            chart.spines[:].set_visible(False)
+            chart.tick_params(length=0, pad=9)
+            chart.grid(axis="x", color=theme["text"], alpha=0.12, linewidth=0.7)
+            _portrait_ticks(chart, chart.get_yticklabels(), icons, 24, vertical=True)
+            chart.tick_params(axis="y", pad=10 if split else 14)
+            chart.xaxis.set_major_locator(MaxNLocator(nbins=4 if split else 6))
+            chart.set_xlim(lo - (pad if lo < 0 else 0), hi + (pad if values.max() >= 0 else 0))
+            chart.axvline(0, color=theme["muted"], linewidth=0.8, alpha=0.5)
+            chart.set_xlabel(p.get("y_label") or p["y"])
     primary = theme["palette"][0]
     maximum_value = values.max()
     xs, ys = np.abs(ax.transData.get_matrix().diagonal()[:2])
     height = min(0.34, 6 * fig.dpi / 72 / ys)
 
-    def pill(row, value, color):
+    def pill(chart, row, value, color):
         radius = min(abs(value) / 2, height / 2 * ys / xs)
-        ax.add_patch(
+        chart.add_patch(
             FancyBboxPatch(
                 (min(0, value), row - height / 2),
                 abs(value),
@@ -324,17 +356,21 @@ def _bar(frame, p, theme, ax):
         )
 
     for i, value in enumerate(values):
+        column, row = divmod(i, rows_per_column)
+        chart = axes[column]
         highlight = value == maximum_value
         ink = theme.get("bar_ink", primary) if highlight else theme["text"]
         if tracks:
-            y = top - (i + 0.5) * (top - bottom) / len(values)
+            left = margin + column * (column_width + gap)
+            y = top - (row + 0.5) * (top - bottom) / rows_per_column
             if names[i] in icons:
                 diameter = min(42, 0.8 * ys * 72 / fig.dpi)
-                _portrait(ax, icons[names[i]], (0.068, y), fig.transFigure, diameter)
+                center = left + (15 if split else 23) / width
+                _portrait(chart, icons[names[i]], (center, y), fig.transFigure, diameter)
             else:
-                fig.text(1 - box.x1, y, names[i], va="center", fontsize=13)
+                fig.text(left, y, names[i], va="center", fontsize=name_size)
             fig.text(
-                box.x1,
+                left + column_width,
                 y,
                 labels[i],
                 va="center",
@@ -343,11 +379,11 @@ def _bar(frame, p, theme, ax):
                 weight="bold" if highlight else "normal",
                 color=ink,
             )
-            pill(i, maximum, theme.get("track", theme["grid"]))
+            pill(chart, row, maximum, theme.get("track", theme["grid"]))
         elif annotate:
-            ax.annotate(
+            chart.annotate(
                 labels[i],
-                (value, i),
+                (value, row),
                 xytext=(9 if value >= 0 else -9, 0),
                 textcoords="offset points",
                 ha="left" if value >= 0 else "right",
@@ -358,7 +394,7 @@ def _bar(frame, p, theme, ax):
             )
         if value:
             color = theme.get("bar_highlight", primary) if highlight else theme.get("bar", primary)
-            pill(i, value, color)
+            pill(chart, row, value, color)
 
 
 def _line(frame, p, theme, ax):
@@ -727,13 +763,16 @@ def render_chart(frame, params, theme, *, portraits=None):
     if required - set(frame.columns):
         raise ValueError("绘图字段不存在")
     kind = params["kind"]
-    heights = {
-        "bar": min(996, max(134, 24 + 55 * len(frame))),
-        "heatmap": 405,
-        "line": 352,
-        "scatter": 352,
-        "donut": 352,
-    }
+    heights = {"heatmap": 405, "line": 352, "scatter": 352, "donut": 352}
+    if kind == "bar":
+        if len(frame) > 200:
+            raise ValueError("条形图最多200条，请在查询中明确筛选")
+        rows_per_column = len(frame) if len(frame) <= 30 else (len(frame) + 1) // 2
+        # Allow room for wrapped headings under the 16 MP delivery limit.
+        if rows_per_column == len(frame):
+            heights["bar"] = min(996, max(134, 24 + 55 * len(frame)))
+        else:
+            heights["bar"] = min(2700, 47 + 36 * rows_per_column)
     if kind not in heights:
         raise ValueError("未知图表类型")
     with plt.rc_context():
@@ -742,7 +781,7 @@ def render_chart(frame, params, theme, *, portraits=None):
         try:
             extra = {}
             if kind == "bar":
-                _bar(frame, params, theme, ax)
+                _bar(frame, params, theme, ax, rows_per_column)
             elif kind == "line":
                 _line(frame, params, theme, ax)
             elif kind == "scatter":

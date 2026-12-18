@@ -563,7 +563,7 @@ def register_application_tools(registry, *, service, catalogs, webpages=None, do
         ),
         (
             "render_plot",
-            "使用真实dataset_id绘制浅色统计图。默认极光，可选midnight月白或sunset落日。支持bar、line、scatter、heatmap、donut；长表热力图必须传value数值列。先读取list_plot_templates。",
+            "使用真实dataset_id绘制浅色统计图。默认极光，可选midnight月白或sunset落日。支持bar、line、scatter、heatmap、donut。bar最多200条，超过30条自动分栏。长表热力图必须传value数值列。先读取list_plot_templates。",
             PlotArgs,
             plot,
             "plots",

@@ -848,6 +848,8 @@ def memory(args):
 
 def plot_portraits(rows, columns, load_images):
     """Resolve only exact public hero names. No row can supply a URL or path."""
+    from itertools import batched, islice
+
     from PIL import ImageOps
 
     template = CONTEXT["cfg"].get("PlayerClient", {}).get("hero_avatar_url_template")
@@ -864,12 +866,16 @@ def plot_portraits(rows, columns, load_images):
             name = row.get(column)
             if isinstance(name, str) and len(ids.get(name, ())) == 1:
                 requested[name] = template.format(hero_id=next(iter(ids[name])))
-        if len(requested) >= 40:
-            break
     portraits = {}
-    if requested:
-        images = load_images(requested.values())
-        for name, url in requested.items():
+    # The battle image cache accepts at most 40 sources per call. Keep its
+    # concurrency limit and finish each group before loading the next one.
+    for batch in batched(islice(requested.items(), 200), 40):
+        try:
+            images = load_images([url for _, url in batch])
+        except Exception as error:
+            print("Plot portrait batch unavailable:", type(error).__name__, file=sys.stderr)
+            continue
+        for name, url in batch:
             if url in images:
                 thumbnail = ImageOps.fit(images[url].convert("RGB"), (96, 96))
                 portraits[name] = base64.b64encode(thumbnail.tobytes()).decode("ascii")

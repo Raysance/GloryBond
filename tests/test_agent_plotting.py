@@ -205,6 +205,78 @@ class PlotTests(unittest.TestCase):
         self.assertEqual(sum(isinstance(a, AnnotationBbox) for a in fig.axes[0].artists), 1)
         self.assertEqual(fig.axes[0].get_xlim(), (0, 100))
 
+    def test_long_hero_ranking_keeps_order_portraits_and_one_scale(self):
+        records = [{"id": str(i + 1), "name": f"H{i}"} for i in range(61)]
+        rows = [{"hero_name": r["name"], "games": 61 - i} for i, r in enumerate(records)]
+        refs = SimpleNamespace(catalogs={"heroes": {"records": records}})
+        cfg = {"PlayerClient": {"hero_avatar_url_template": "https://example.test/{hero_id}"}}
+        batches = []
+
+        def load(urls):
+            batches.append(len(urls))
+            return {url: Image.new("RGB", (96, 96), (int(url.rsplit("/", 1)[1]), 0, 0)) for url in urls}
+
+        args = PlotArgs(
+            dataset_id="d",
+            x="hero_name",
+            y="games",
+            x_label="Hero",
+            y_label="Games",
+            title="Games by hero this season",
+            subtitle="All recorded matches in the current season",
+        )
+        with (
+            patch.dict(remote_worker.CONTEXT, cfg=cfg),
+            patch.object(remote_worker, "reference_data", return_value=refs),
+        ):
+            raw = remote_worker.plot_portraits(rows, hero_columns(args), load)
+        self.assertEqual(batches, [40, 21])
+        icons = sandbox_worker.decode_portraits(raw)
+        result = render_chart(
+            rows, args.model_dump(), CATALOG["themes"]["aurora"], portraits={"hero_name": icons}
+        )
+        self.assertEqual(result["rows"], 61)
+        fig = plt.gcf()
+        left, right = fig.axes
+        self.assertEqual([len(ax.artists) for ax in fig.axes], [31, 30])
+        self.assertEqual(
+            [int(a.offsetbox.get_data()[48, 48, 0]) for ax in fig.axes for a in ax.artists],
+            list(range(1, 62)),
+        )
+        self.assertEqual(
+            [p.get_width() for ax in fig.axes for p in ax.patches[1::2]], list(range(61, 0, -1))
+        )
+        self.assertEqual(left.get_xlim(), (0, 61))
+        self.assertEqual(right.get_xlim(), left.get_xlim())
+        self.assertAlmostEqual(left.bbox.width, right.bbox.width)
+        self.assertLess(left.bbox.x1, right.bbox.x0)
+        self.assertGreater(fig.texts[0].get_window_extent().y0, fig.texts[1].get_window_extent().y1)
+        self.assertNotEqual(left.patches[1].get_facecolor(), right.patches[1].get_facecolor())
+
+    def test_split_bar_limits_and_shared_zero_axis(self):
+        for count in (30, 31, 200):
+            with self.subTest(count=count):
+                result = render_chart(
+                    {"x": list(range(count)), "y": list(range(-1, count - 1))},
+                    {"kind": "bar", "x": "x", "y": "y", "annotate": False},
+                    CATALOG["themes"]["aurora"],
+                )
+                fig = plt.gcf()
+                self.assertEqual(result["rows"], count)
+                self.assertEqual(len(fig.axes), 1 if count == 30 else 2)
+                self.assertEqual(sum(len(ax.get_yticks()) for ax in fig.axes), count)
+                self.assertLess(fig.bbox.width * fig.bbox.height, 16_000_000)
+                for ax in fig.axes:
+                    self.assertEqual(ax.get_xlim(), fig.axes[0].get_xlim())
+                    self.assertLess(ax.get_xlim()[0], 0)
+                plt.close(fig)
+        with self.assertRaisesRegex(ValueError, "200"):
+            render_chart(
+                {"x": range(201), "y": range(201)},
+                {"kind": "bar", "x": "x", "y": "y"},
+                CATALOG["themes"]["aurora"],
+            )
+
     def test_donut_lists_small_slices_and_zero_without_changing_total(self):
         render_chart(
             {"type": ["a", "b", "c"], "n": [99, 1, 0]},
