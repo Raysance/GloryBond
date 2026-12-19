@@ -723,3 +723,90 @@ test('Only annual windows post a report-bound action, and no ordinary credential
     assert.throws(()=>page.battleRequest('share', params, {}));
     assert.equal(calls.length, 3);
 });
+
+test('annual share captures the displayed selection once, never private chat or user-provided media', async () => {
+    const sent = [], notice = {}, button = {disabled:false,setAttribute(){},removeAttribute(){}};
+    let done;
+    const state = {
+        page:12, pick:4, bookDetail:true, mode:'quiz', answers:{2:true},
+        feedback:null, revealed:[], guesses:{1:2,score:1,days:-1},
+    };
+    const scope = script('share.js',{
+        $:id=>id==='sharePage'?button:notice, S:state, order:[1,3,5,12],
+        questionOrder:{1:[1],3:['score'],5:['days'],12:[]},
+        online:true, prepared:true, captureState:null, idle:()=>false, shareEdition:'a'.repeat(24),
+        queryAuth:()=>'Annual authorized', soundOn:false, clearTimeout(){},setTimeout(){},AbortController,
+        chat:'private',files:{avatar:'private'},location:{hash:'#private'},
+        fetch:(url,init)=>{sent.push({url,init});return new Promise(resolve=>{done=resolve;});},
+    });
+    assert.equal(sent.length,0);
+    const job=scope.sharePage();
+    state.pick=18;
+    await scope.sharePage();
+    assert.equal(sent.length,1);
+    const {url,init}=sent[0];
+    assert.equal(url,'share');
+    assert.equal(init.method,'POST');
+    assert.equal(init.headers.Authorization,'Annual authorized');
+    assert.equal(init.headers['X-Annual-Action'],'1');
+    assert.deepEqual(JSON.parse(init.body),{
+        edition:'a'.repeat(24),page:12,pick:4,mode:'quiz',answers:[2,1],feedback:'',
+        detail:true,uncovered:false,emphasis:false,sound:false
+    });
+    done({ok:true,status:202});
+    await job;
+    assert.match(notice.textContent,/已提交/);
+    assert.equal(button.disabled,false);
+    state.feedback={review:true};
+    assert.equal(scope.shareSelection().feedback,'recap');
+    scope.fetch=async()=>({ok:false,status:429});
+    await scope.sharePage();
+    assert.match(notice.textContent,/太快/);
+    assert.equal(button.disabled,false);
+    scope.fetch=async()=>{throw Error('lost response')};
+    await scope.sharePage();
+    assert.match(notice.textContent,/未能确认/);
+    assert.equal(button.disabled,false);
+});
+
+test('The guide appears once, leaves deep links alone and can reopen without changing the chapter', () => {
+    const memory = new Map();
+    function visit(hash = '') {
+        const rect = {left: 100, top: 12, width: 320, height: 40};
+        const control = () => ({
+            style: {setProperty() {}}, getBoundingClientRect: () => rect,
+            close() {this.open = false;}, showModal() {this.open = true;},
+            open: false, clientHeight: 800, focus() {}, addEventListener() {}, toggleAttribute() {},
+        });
+        const tools = ['ask', 'sharePage', 'sound'];
+        const nodes = Object.fromEntries([...tools, 'guide', 'guideBody', 'guideFocus',
+            'guideDone', 'guideOpen', 'guideAgain', 'menu'].map(id => [id, control()]));
+        nodes.guideTools = {children: tools.map(tool => ({...control(), dataset: {tool}}))};
+        nodes.guideReading = {firstElementChild: {}};
+        const S = {page: 0, pick: 4, answers: {1: 0}};
+        script('guide.js', {
+            $: id => nodes[id], S, captureState: null, shortLink: true, canOpenAI: true, online: true,
+            location: {hash}, book: {all: [{}]}, document: {}, window: {addEventListener() {}},
+            world: {querySelector: control, setAttribute() {}}, idle: () => false,
+            localStorage: {getItem: k => memory.get(k), setItem: (k, v) => memory.set(k, v)},
+        }).setupGuide();
+        return {nodes, S};
+    }
+    for (const hash of ['#view.selection', '#round.01011345', '#ask.3.0.1']) {
+        assert.equal(visit(hash).nodes.guide.open, false);
+    }
+    assert.equal(memory.size, 0);
+    const {nodes, S} = visit();
+    assert(nodes.guide.open);
+    nodes.guideDone.onclick();
+    assert(!nodes.guide.open);
+    assert(!visit().nodes.guide.open);
+    nodes.guideOpen.onclick();
+    assert(nodes.guide.open);
+    nodes.guideDone.onclick();
+    S.page = 12;
+    nodes.menu.open = true;
+    nodes.guideAgain.onclick();
+    assert(!nodes.menu.open && nodes.guide.open);
+    assert.deepEqual(S, {page: 12, pick: 4, answers: {1: 0}});
+});

@@ -210,6 +210,7 @@ function openInquiry(scope){
 $('inquiry').onsubmit=e=>{e.preventDefault();if(online&&!$('send').disabled)inquire($('question').value)}
 function resumeInquiry(){
  if(!shortLink)return
+ if(location.hash.startsWith('#view.'))return resumeShareView()
  const token=/^#round\.(\d{2})(\d{2})(\d{2})(\d{2})$/.exec(location.hash)
  if(token){
    history.replaceState(null,'',location.pathname+location.search)
@@ -220,10 +221,8 @@ function resumeInquiry(){
  const match=/^#ask\.([0-9]{1,2})\.([0-9]{1,4})\.([01])$/.exec(location.hash)
  if(!match)return
  history.replaceState(null,'',location.pathname+location.search)
- const page=Number(match[1]),idx=Number(match[2]),a=D.sections
- const lengths=[1,12,24,a[1].rows.length,a[2].rows.length,min(5,a[3].rows.length),
-  a[6].run.length,a[7].rows.length,a[8].rows.length,1,a[9].rows.length,a[10].games.length,a[3].rows.length]
- if(!order.includes(page)||idx>=lengths[page])return
+ const page=Number(match[1]),idx=Number(match[2])
+ if(!validPick(page,idx))return
  S=fresh(page?'direct':'');picks=defaults();picks[page]=idx
  enter(page,1,false)
  openInquiry(match[3]==='1'?selection:{})

@@ -92,7 +92,8 @@ function lettering(u){
   ctx.save();ctx.globalAlpha*=1-smooth(u/.66);ctx.translate(0,123*u)
   wash(384+ex*.63,535+ex*.63,'#faf9ea00','#f6f7ec');wash(535+ex*.63,btm,'#f6f7ec','#dbeaf7')
   haze(200,489+ex*.59,346,72,'#fffdf0f4')
-  const y=467+ex*.64
+  // Keep both mode descriptions and their tap areas above the guide link.
+  const by=min(606+ex*.84,coverLimit-69),y=min(467+ex*.64,by-139)
   for(const side of [-1,1]){
    const start=200+side*92,end=200+side*162
    stroke([[start,y],[end,y]],fade('#a17c40cc','#a17c4000',start,y,end,y),.95)
@@ -108,7 +109,7 @@ function lettering(u){
     txt(labels[j],x,y+85,13.5,muted,555)
     ctx.restore()
   }
-  const by=606+ex*.84,count=Object.keys(questions).length
+  const count=Object.keys(questions).length
   if(count)call('begin',110,by,164,'竞猜模式','quiz',true,'共 '+count+' 题，猜完再看战绩')
   call('direct',count?290:200,by,164,'浏览模式','direct',!count,count?'跳过答题，直接看战报':'查看完整战报')
   ctx.restore()

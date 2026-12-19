@@ -306,6 +306,36 @@ def allow_query(store, role):
     return count <= 18
 
 
+def enqueue_frame(store, queue, role, image):
+    """Leave only a short-lived, single-use image reference in the Web share queue."""
+    token = secrets.token_hex(16)
+    job = {"annual_frame": token, "role": role.player_key, "binding": role.binding}
+    with store.pipeline(transaction=True) as pipe:
+        pipe.set(PREFIX + "frame:" + token, image, ex=60)
+        pipe.lpush(queue, json.dumps(job))
+        pipe.execute()
+
+
+def take_frame(store, job, data_root, players):
+    """Discard expired or superseded frames without replaying a QQ delivery."""
+    token = job.get("annual_frame")
+    if not isinstance(token, str) or not re.fullmatch("[0-9a-f]{32}", token):
+        return None
+    key = PREFIX + "frame:" + token
+    with store.pipeline(transaction=True) as pipe:
+        image, _ = pipe.get(key).delete(key).execute()
+    if not image:
+        return None
+    try:
+        release = bundle(data_root, players)
+        role = release.role(players, job["role"])
+        if release.qq_ready() and role.binding == job.get("binding") and role.game_name:
+            return role.game_name, image
+    except (KeyError, OSError, ValueError, TypeError):
+        pass
+    return None
+
+
 def save_projection(release, role, values):
     """Cache only the sanitized projection. This directory must never be served."""
     import os

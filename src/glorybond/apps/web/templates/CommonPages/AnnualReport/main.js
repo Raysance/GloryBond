@@ -1,8 +1,9 @@
 const $=id=>document.getElementById(id),surface=$('surface'),world=$('world')
 const online=location.protocol==='https:'&&location.pathname===reportPath
 const shortLink=online&&!!sharing&&new URLSearchParams(location.search).has('key')
-const canOpenAI=online||location.protocol==='file:'&&!!sharing&&navigator.onLine!==false
-const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches
+const captureState=$('captureState')
+const canOpenAI=!!captureState||online||location.protocol==='file:'&&!!sharing&&navigator.onLine!==false
+const reduce=!!captureState||matchMedia('(prefers-reduced-motion: reduce)').matches
 D=JSON.parse($('data').textContent);A={};T=0
 const book=makeBook(D.battles)
 if(D.gameAvatar){
@@ -16,6 +17,12 @@ topLane=D.primary
 // Page keys are stable across releases. Display order also drives swipes, keyboard and quiz gates.
 const chapters=[0,4,1,2,3,6,7,5,12,10,11,8]
 const order=[...chapters.filter(p=>!p||D.personal.includes(p)||D.shared.includes(p)),9]
+function validPick(page,idx){
+ const a=D.sections
+ const lengths=[1,12,24,a[1].rows.length,a[2].rows.length,min(5,a[3].rows.length),
+  a[6].run.length,a[7].rows.length,a[8].rows.length,1,a[9].rows.length,a[10].games.length,a[3].rows.length]
+ return order.includes(page)&&Number.isInteger(idx)&&idx>=0&&idx<lengths[page]
+}
 const names=['战报序章','月度战绩','开局时段','本命英雄','常玩分路','默契搭档','最长连胜','高光时刻','同队日历','年度海报','英雄组合',D.sections[10].full?'五人阵容':'同队阵容','同队记录']
 const defaults=()=>{
  const m=D.sections[0].months,run=D.sections[6].run
@@ -51,7 +58,7 @@ function canEnter(page){
  if(target<0||(!S.mode&&page!==0))return false
  return !order.slice(0,target).some(p=>waiting(p))
 }
-let picks=defaults(),elapsed=0,drawing=false,last=0,scale=1,ox=0,oy=0,dpr=1,maskCount=0,touch=null,hitKey='',selection={},frame=0
+let coverLimit=700,picks=defaults(),elapsed=0,drawing=false,last=0,scale=1,ox=0,oy=0,dpr=1,maskCount=0,touch=null,hitKey='',selection={},frame=0
 function setSize(){
  let w=world.clientWidth,h=world.clientHeight
  scale=min(w/400,h/709);dpr=min(devicePixelRatio||1,2.65,sqrt(2450000/w/h))
@@ -60,6 +67,7 @@ function setSize(){
  const footerTop=world.querySelector('footer').offsetTop
  if(footerTop>h*.5)scale=min(scale,(footerTop-h*.5-2)/310)
  ox=w*.5-200*scale;oy=h*.5-350*scale
+ coverLimit=(footerTop-oy)/scale
  $('quizRecap').style.top=(world.querySelector('nav').offsetTop+50)+'px'
  $('quizRecap').style.bottom=(h-oy-577*scale)+'px'
  surface.width=round(w*dpr);surface.height=round(h*dpr)
@@ -560,9 +568,12 @@ async function start(){
  setSize()
  // Draw a usable cover before decoding the map. Never interpose a loading screen.
  drawing=true;enter(0,1,false)
- for(const key of 'navChat navNote navMenu navArrow box boxClose boxCloudR boxCloudL boxLight boxLine wave waveLight chapter tabGlow blue2 amber2 amber'.split(' ')){
+ for(const key of 'navChat navNote navShare navMenu navArrow box boxClose boxCloudR boxCloudL boxLight boxLine wave waveLight chapter tabGlow blue2 amber2 amber'.split(' ')){
    if(files[key])document.documentElement.style.setProperty('--'+key,'url("'+files[key]+'")')
  }
+ $('sharePage').hidden=!(online||captureState||location.protocol==='file:'&&sharing)
+ if(captureState)return renderShareFrame(JSON.parse(captureState.textContent))
+ setupGuide()
  const refresh=()=>{if(S.page===0&&!prepared)paint()}
  for(const k of ['p'+D.sections[1].rows[0].icon,'player','amber','blue','logo','f1'])loadVisual(k).then(refresh)
  const decoded=Object.keys(files).filter(k=>!k.startsWith('extra')&&(!/^p\d+$/.test(k)||fixedArt.has(k)))
@@ -602,7 +613,7 @@ async function start(){
    }
    for(let n=0;n<6;n++)next()
  }
- prepared=true;paint()
+ prepared=true;$('sharePage').disabled=false;paint()
  if(pendingMode)chooseMode(pendingMode)
  frame=requestAnimationFrame(tick)
 }

@@ -27,14 +27,34 @@ nav{top:max(4px,env(safe-area-inset-top),var(--top))}footer{bottom:max(4px,env(s
 <nav><div id="player"><img alt="" id="gameAvatar" hidden><span id="monogram" hidden></span><bdi>@@GAME@@</bdi></div>
 <span id="headphoneHint"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 15v-3a9 9 0 0 1 18 0v3"/><rect x="3" y="12" width="5" height="9" rx="2"/><rect x="16" y="12" width="5" height="9" rx="2"/></svg>戴上耳机体验更佳</span>
 <button id="rounds" hidden>对局明细</button><button id="ask"><span>问 AI</span></button>
+<button type="button" id="sharePage" aria-label="分享当前页到 QQ 群" title="分享当前页到 QQ 群" hidden disabled></button>
 <button id="sound" aria-label="开启声音" aria-pressed="false"><span aria-hidden="true">开启声音</span></button></nav>
+<div id="shareNotice" role="status" aria-live="polite" hidden></div>
 <footer><button id="prev" aria-label="上一页">上一页</button><button id="progress" aria-label="选择章节"></button>
-<button id="next"><span>下一页</span></button></footer>
+<button id="next"><span>下一页</span></button>
+<button id="guideOpen" type="button" aria-haspopup="dialog"><i aria-hidden="true">?</i>战报导览</button></footer>
 <div class="sr" id="read" aria-live="polite"></div></main>
 <section id="quizRecap" aria-label="竞猜回顾" hidden></section>
 <div id="failure" hidden role="alert">年报加载失败，请重新打开。</div>
 <dialog id="menu"><header>2026 年度战绩<button aria-label="关闭">×</button></header><div id="toc"></div>
-<button id="menuResult" hidden></button></dialog>
+<button id="menuResult" hidden></button><button id="guideAgain" type="button" aria-haspopup="dialog">重看导览</button></dialog>
+<dialog id="guide" aria-labelledby="guideTitle">
+ <div id="guideBody">
+  <header><span id="guideTitle">战报导览</span><button type="button" aria-label="跳过导览">跳过</button></header>
+  <div id="guideFocus" aria-hidden="true"></div>
+  <div id="guideTools">
+   <div data-tool="ask"><b>问 AI</b><span>查战绩、底蕴和队友</span></div>
+   <div data-tool="sharePage"><b>分享</b><span>把这页截图发到 QQ 群</span></div>
+   <div data-tool="sound"><b>声音</b><span>听峡谷音乐和英雄台词</span></div>
+  </div>
+  <div id="guideReading">
+   <div class="guideLine"><i aria-hidden="true" class="guideList">对局明细</i><span>点场次，看每一局</span></div>
+   <div class="guideLine"><i aria-hidden="true" class="guideMarks"><u></u><u></u><u></u><u></u><u></u></i><span>点底部菱形，打开目录</span></div>
+   <p>上下滑动翻页，左右滑动换英雄或队友</p>
+  </div>
+  <button id="guideDone" type="button" autofocus>知道了</button>
+ </div>
+</dialog>
 <dialog id="askbox" aria-labelledby="asktitle">
 
 <header><span id="asktitle">问 AI</span><button aria-label="关闭" autofocus>×</button></header>

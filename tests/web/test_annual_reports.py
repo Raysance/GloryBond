@@ -459,6 +459,93 @@ class WebTests(Example, unittest.TestCase):
             self.assertEqual(submit("like").status_code, 404)
             self.assertEqual(self.store.lpush.call_count, 2)
 
+    def test_share_accepts_only_selection_and_current_report_and_sends_once(self):
+        self.manifest["profiles"][reports.role_id(self.players["2"])]["gameName"] = (
+            "峡谷旅人"
+        )
+        role = self.share_example()
+        self.config.write_text("published")
+        headers = {
+            "Authorization": "Annual example." + "a" * 32,
+            "Origin": "https://example.invalid",
+            "X-Annual-Action": "1",
+        }
+        state = {
+            "edition": "1" * 24,
+            "page": 12,
+            "pick": 3,
+            "detail": True,
+            "mode": "quiz",
+            "answers": [1, 0, 2],
+            "feedback": "",
+            "emphasis": False,
+            "sound": True,
+            "uncovered": False,
+        }
+
+        def post(body=state, auth=headers, path="/2026-report/share"):
+            return self.client.post(path, json=body, headers=auth)
+
+        with (
+            patch.object(web.annual_share, "render", return_value=b"jpeg") as render,
+            patch.object(reports, "enqueue_frame") as push,
+        ):
+            self.assertEqual(post().status_code, 403)
+            (self.directory / "qq-ready").write_text(self.bundle.version)
+            for bad in (
+                {},
+                {**headers, "Origin": "https://untrusted.invalid"},
+                {**headers, "Authorization": ""},
+                {**headers, "X-Annual-Action": ""},
+                {**headers, "Sec-Fetch-Site": "cross-site"},
+            ):
+                self.assertEqual(post(auth=bad).status_code, 403)
+            for fields in (
+                {"image": "x"},
+                {"url": "x"},
+                {"group": 8},
+                {"text": "custom"},
+                {"page": 13},
+                {"pick": -1},
+                {"page": True},
+                {"mode": "html"},
+                {"answers": [4, 5]},
+                {"answers": [0] * 25},
+                {"answers": [True]},
+                {"edition": "<script>"},
+                {"detail": "true"},
+            ):
+                self.assertEqual(post({**state, **fields}).status_code, 400)
+            self.assertEqual(post(path="/2026-report/share?group=8").status_code, 403)
+            self.assertEqual(post({**state, "image": "x" * 1024}).status_code, 413)
+            render.assert_not_called()
+            push.assert_not_called()
+            response = post()
+            self.assertEqual(response.status_code, 202)
+            self.assertEqual(response.json(), {"queued": True})
+            self.assertIn("no-store", response.headers["cache-control"])
+            self.assertEqual(render.call_args.args[1], role)
+            self.assertEqual(render.call_args.args[2].model_dump(), state)
+            push.assert_called_once_with(
+                self.store, "hok:queue:battle:share", role, b"jpeg"
+            )
+            self.assertEqual(post().status_code, 429)
+            self.assertEqual(post({**state, "pick": 4}).status_code, 429)
+            render.assert_called_once()
+            self.store.rows.clear()
+            push.reset_mock()
+            render.side_effect = TimeoutError()
+            self.assertEqual(post().status_code, 503)
+            self.store.rows.clear()
+
+            def revoked(*args):
+                self.config.write_text("new permissions")
+                return b"jpeg"
+
+            render.side_effect = revoked
+            self.assertEqual(post().status_code, 409)
+            push.assert_not_called()
+
     def test_short_link_requires_explicit_publication_and_current_role(self):
         role = self.share_example()
         path = "/2026-report/?key=example"
@@ -774,6 +861,74 @@ class DeliveryTests(Example, unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 self.model.complete.await_args.args[0][-1]["content"], phrase
             )
+
+    async def test_report_limits_are_explicit_and_never_issue_a_link(self):
+        import sys
+        from types import SimpleNamespace
+
+        from glorybond.config import settings
+        from glorybond.features.game import annual_questions
+
+        description = delivery.TOOL["function"]["description"]
+        for text in (
+            "只能查询自己的年度战报",
+            "不接受查询其他人",
+            "固定模板",
+            "暂不支持修改格式",
+        ):
+            self.assertIn(text, description)
+        self.assertEqual(delivery.TOOL["function"]["parameters"]["properties"], {})
+        send = Mock()
+        (self.directory / "qq-ready").write_text(self.bundle.version)
+        with (
+            patch.multiple(
+                settings,
+                players=self.players,
+                data_root=str(self.root),
+                reload_players=Mock(),
+            ),
+            patch.object(annual_questions, "model_client", return_value=self.model),
+            patch.dict(
+                sys.modules,
+                {
+                    "glorybond.apps.qq.message_sender": SimpleNamespace(
+                        add_chat_result_msg=send
+                    )
+                },
+            ),
+            patch.object(reports, "issue") as issue,
+        ):
+            for phrase, label, response in (
+                ("把队友的年度战报也发给我", "OTHER", delivery.SELF_ONLY),
+                ("能把我的战报排成表格吗", "FORMAT", delivery.FIXED_FORMAT),
+            ):
+                self.model.complete.return_value = {"message": {"content": label}}
+                self.assertTrue(
+                    await delivery.handle(
+                        dict(self.request, user_text=phrase), self.key
+                    )
+                )
+                self.assertEqual(send.call_args.args[0]["text"], response)
+                self.assertNotIn("https://", response)
+            self.model.complete.return_value = call("open_annual_report")
+            mentioned = dict(
+                self.request,
+                original_user_text="看看他的年报",
+                mentioned_user_ids=["123456"],
+                user_text="看看他的年报\\n[本次消息提及的群成员QQ：123456]",
+            )
+            self.assertTrue(await delivery.handle(mentioned, self.key))
+            self.assertEqual(send.call_args.args[0]["text"], delivery.SELF_ONLY)
+            self.assertNotIn("123456", str(self.model.complete.call_args.args[0]))
+            issue.assert_not_called()
+            send.reset_mock()
+            self.model.complete.return_value = {"message": {"content": "0"}}
+            self.assertFalse(
+                await delivery.handle(
+                    dict(self.request, user_text="跟谁同队最多？"), self.key
+                )
+            )
+            send.assert_not_called()
 
     async def test_disabled_gate_then_only_qq_reply(self):
         import sys

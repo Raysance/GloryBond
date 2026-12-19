@@ -22,7 +22,7 @@ from fastapi.responses import (
 )
 from redis.exceptions import RedisError
 
-from glorybond.apps.web.battle_actions import battle_action
+from glorybond.apps.web.battle_actions import BATTLE_SHARE_QUEUE_KEY, battle_action
 from glorybond.apps.web.battle_list_data import annual_battle_list
 from glorybond.apps.web.database import (
     annual_participant,
@@ -33,6 +33,7 @@ from glorybond.apps.web.runtime_config import load_shared_config
 from glorybond.config.players import load_players
 from glorybond.features.game import annual_dialog, annual_questions
 from glorybond.features.game.annual_cache import Views
+from glorybond.rendering import annual_share
 from glorybond.storage import annual_reports as reports
 
 log = logging.getLogger(__name__)
@@ -144,6 +145,7 @@ def router(
     views = Views()
     key = secrets.token_bytes(32)
     calls = asyncio.Semaphore(4)
+    capture_lock = asyncio.Lock()
 
     def load():
         config_stamp = reports.revision(runtime.config_file)
@@ -469,6 +471,78 @@ def router(
             return media_response(data, ext, f'"{sha}"', request)
         except (OSError, KeyError, ValueError, TypeError):
             raise unavailable(404) from None
+
+    @routes.post("/share")
+    async def share_report_page(request: Request):
+        if (
+            request.headers.get("origin") != "https://" + request.headers["host"]
+            or request.headers.get("x-annual-action") != "1"
+            or request.headers.get("sec-fetch-site", "same-origin") != "same-origin"
+            or request.query_params
+        ):
+            raise unavailable(403)
+        release, _, access, validate = await asyncio.to_thread(authorize, request, True)
+        role = access.role
+        if not role or not role.game_name or not release.qq_ready():
+            raise unavailable(403)
+        if (
+            request.headers.get("content-type", "").split(";")[0].strip()
+            != "application/json"
+        ):
+            raise unavailable(415)
+        length = request.headers.get("content-length", "")
+        if not re.fullmatch("[0-9]{1,4}", length) or int(length) > 1024:
+            raise unavailable(413)
+        raw = await request.body()
+        if len(raw) != int(length):
+            raise unavailable(400)
+        try:
+            state = annual_share.PageSelection.model_validate_json(raw)
+        except ValueError:
+            raise unavailable(400) from None
+
+        # There is one destination group. Match the existing three-second queue
+        # cadence and coalesce repeated taps on the same chapter selection.
+        selection = (
+            role.binding,
+            state.page,
+            state.pick,
+            state.detail,
+            state.uncovered,
+            state.mode,
+            state.feedback,
+            len(state.answers),
+        )
+        recent = reports.PREFIX + "sent:" + reports.digest(str(selection).encode())
+        try:
+            if capture_lock.locked():
+                raise unavailable(429)
+            async with capture_lock:
+                if await asyncio.to_thread(
+                    store.get, recent
+                ) or not await asyncio.to_thread(
+                    store.set, reports.PREFIX + "capture", "1", nx=True, ex=3
+                ):
+                    raise unavailable(429)
+                image = await asyncio.to_thread(
+                    annual_share.render, release, role, state
+                )
+                validate()
+                if not release.qq_ready():
+                    raise unavailable(403)
+                if not await asyncio.to_thread(store.set, recent, "1", nx=True, ex=12):
+                    raise unavailable(429)
+                await asyncio.to_thread(
+                    reports.enqueue_frame, store, BATTLE_SHARE_QUEUE_KEY, role, image
+                )
+        except HTTPException:
+            raise
+        except (ValueError, PermissionError):
+            raise unavailable(409) from None
+        except (OSError, RuntimeError, RedisError) as exc:
+            log.warning("annual_share_unavailable kind=%s", type(exc).__name__)
+            raise unavailable(503) from None
+        return JSONResponse({"queued": True}, status_code=202, headers=HEADERS)
 
     @routes.post("/ask")
     async def ask(request: Request):

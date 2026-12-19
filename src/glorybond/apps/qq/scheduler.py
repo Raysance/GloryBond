@@ -424,6 +424,25 @@ async def run_web_shared_btls_processor():
     params_json=result
     params=json.loads(params_json)
 
+    if "annual_frame" in params:
+        from glorybond.config import settings
+        from glorybond.storage import annual_reports
+
+        try:
+            settings.reload_players()
+            frame = await asyncio.to_thread(
+                annual_reports.take_frame,
+                dmc.redis_deamon_share_btl, params, settings.data_root, settings.players,
+            )
+            if frame:
+                game_name, image = frame
+                message = MessageSegment.text(f"来自 {game_name} 的年度报告的分享：\n")
+                add_msg(message + MessageSegment.image(image),
+                        msg_type="group", to_id=confs["QQBot"]["group_qid"])
+        except Exception as error:
+            report_exception(error, operation="年报截图分享")
+        return
+
     try:
         snd_msg =   "───来自网页分享───\n\n"
         btl_msg, pic_path, mapname = await asyncio.to_thread(

@@ -33,6 +33,8 @@ SCRIPTS = (
     "main",
     "sound",
     "list",
+    "share",
+    "guide",
     "ask",
 )
 
@@ -166,7 +168,6 @@ def assets(data, source, folder_out=None):
         "confirm",
         "smallShard",
         "bubble",
-        "navShare",
     }
     for folder in ("frames", "map", "ui", "sky", "units"):
         files.update(
@@ -333,6 +334,7 @@ def _render_with_quote(data, source, shared, share, game_names):
     ]
     code = (
         f"const reportPath={packed(reports.WEB_PATH + '/')};\n"
+        f"const shareEdition={packed(reports.digest((packed(data) + code).encode())[:24])};\n"
         f"const sharing={packed(share_info(share))};\n"
         f"const printedMates={packed(teammates)};\n"
         f"const matchArt={packed(list_avatars(data, source, shared, files))};\n"
@@ -361,7 +363,7 @@ def _render_with_quote(data, source, shared, share, game_names):
         raise ValueError("GameFont 不支持当前的嵌入方式")
     ui = io.BytesIO()
     buttons = (
-        "竞猜模式浏览模式跳过全部位重看保存海报同队簿人查看详情队友月份中路打野游走发育对抗"
+        "战报导览重看跳过知道了竞猜模式浏览模式跳过全部位重看保存海报同队簿人查看详情队友月份中路打野游走发育对抗"
         + "战报序章常玩分路月度战绩开局时段本命英雄最长连胜高光时刻默契搭档同队记录英雄组合五人阵容同队日历"
         + "排位赛双排三排五排巅峰赛战队赛全年对局列表下一题对手底蕴"
         + "换队友每月场次同队表现对局明细本局详情比赛类型发送返回筛选更多按时长由近到远"
