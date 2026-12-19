@@ -1,0 +1,17 @@
+[Unit]
+Description=Compressed swap for GloryBond services
+Before=redis.service hok-nbot.service hok-web.service
+ConditionPathExists=!/sys/block/zram0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/modprobe zram num_devices=1
+ExecStart=/usr/sbin/udevadm settle --timeout=10 --exit-if-exists=/dev/zram0
+ExecStart=/usr/bin/grep -qx 0 /sys/block/zram0/initstate
+ExecStart=/bin/sh -ec 'echo zstd > /sys/block/zram0/comp_algorithm && echo 1G > /sys/block/zram0/disksize'
+ExecStart=/usr/sbin/mkswap -L hok-zram /dev/zram0
+ExecStart=/usr/sbin/swapon -p 100 /dev/zram0
+
+[Install]
+WantedBy=multi-user.target

@@ -145,6 +145,8 @@ QQ/Web 共享 `agent/capabilities.py` 的分析约定和 `agent/reply_style.py` 
 
 ## 服务器与部署
 
+共享 Redis 在主机侧用 `list-compress-depth 1` 压缩长列表。AI 事件仍按原 JSON 顺序和会话有效期读写。切换已有列表需校验条数、逐条内容及顺序，保留原到期时间，遇并发写入放弃替换。开机压缩交换区由 [glorybond-zram.service](deployment/server_modules/glorybond-zram.service) 独立管理，保留磁盘交换文件。主机配置不随 Bot/Web 自动部署，操作和复核见[服务器维护](deployment/server_modules/README.md#内存与交换区)。
+
 服务器通过 SSH 访问，使用本机 SSH 配置中的 `Aliyun` 连接和密钥认证。连接信息由本机配置管理，服务器维护围绕本项目及其直接依赖开展。
 
 推送 `main` 后，由 GitHub Actions 的 **Deploy GloryBond** 工作流完成发布：先检查公开边界、文档与部署约束，再由生产 runner 更新源码、submodule 和依赖，重启 Bot/Web 并检查启动状态。手动发布使用同一工作流。

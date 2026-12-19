@@ -31,6 +31,29 @@ GloryBond 的 Bot 与 Web 共用一个代码检出、运行环境和私有配置
 
 维护工具同步以预览为默认行为，显式应用时先保存恢复副本。同步范围为 HOK 维护目录，应用配置、服务定义和其他模块保持原状。一次性迁移脚本与过期交接记录随清理移除。
 
+## 内存与交换区
+
+主机使用 Redis 6.2 的 `list-compress-depth 1`。长列表首尾各一个内部节点保持未压缩，中间节点可无损压缩。此设置作用于共享实例，新建列表和从快照加载的列表使用新配置。应用继续读写原 JSON，保持会话有效期、持久化规则和队列语义。不要通过清空 Redis、截断历史或停用快照来腾出内存。
+
+变更前保存私有配置和最近一次成功的 RDB。用 `redis-cli CONFIG SET list-compress-depth 1` 调整运行值，并在实例实际读取的配置文件同步这一项。已有列表不一定立即压缩。在线整理只处理指定的 AI 事件列表，分批复制到带过期时间的临时键，逐条核对字节和顺序。用 `WATCH` 监视原键和待交换的副本，事务内按原键剩余时间设置新键并原子替换。并发写入、校验失败或原键过期都要放弃替换。回退时将运行值和配置文件恢复到原值，数据仍可直接读取。
+
+[glorybond-zram.service](glorybond-zram.service) 为当前小内存主机提供 1 GiB 逻辑交换空间，使用 zstd 和优先级 100，保留较低优先级的磁盘交换文件。只在支持 zram 与 zstd、没有其他 zram 管理器的主机启用。已有 `zram0` 时跳过初始化。此单元由主机单独安装，应用部署不修改交换区。
+
+在本目录以管理员身份安装并检查开机配置。
+
+```bash
+systemd-analyze verify "$PWD/glorybond-zram.service"
+install -m 0644 glorybond-zram.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now glorybond-zram.service
+swapon --show
+zramctl
+```
+
+回退用 `systemctl disable glorybond-zram.service` 取消下次开机启用，当前交换区保留至维护重启。不要在内存紧张时强制关闭在用的交换区。
+
+排查时对照 `redis-cli INFO memory` 的分配量、`redis-cli INFO persistence` 的最近保存状态与耗时、`free -m` 的可用内存，以及 `vmstat 1 5` 后几行的换入、换出和 I/O 等待。快照开始和结束时间可从 Redis 日志核对。仅凭交换区占用量无法判断是否还在频繁换页。检查 `/health` 和 SSH，并确认应用服务的启动时间。不要用全量读取大列表来估算内存。
+
 ## 备份与恢复
 
 - 完整导出包含应用资源、配置、数据库快照和 QQ 会话，按私有材料保存与传输。
