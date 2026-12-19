@@ -20,6 +20,7 @@ _JS_TOKEN = re.compile(
 )
 _MAX_SCRIPTS = 96
 _MAX_ENTRY_IMPORTS = 64
+_MAX_LOADER_PREFIX = 8192
 _QUERY = re.compile(
     r'params\s*:\s*\{\s*id\s*:\s*' + _LITERAL
     + r'\s*,\s*metadata\s*:\s*\{[^{}]*\}\s*,\s*name\s*:\s*' + _LITERAL
@@ -29,6 +30,66 @@ _QUERY = re.compile(
 _CACHE = OrderedDict()
 _CACHE_LOCK = Lock()
 _CACHE_BYTES = 16 * 1024 * 1024
+
+
+def _tokens(source):
+    return [token for token in _JS_TOKEN.findall(source) if not token.startswith(('//', '/*'))]
+
+
+def _single_import(tokens):
+    paths = set()
+    for index, token in enumerate(tokens):
+        if token != 'import':
+            continue
+        match tokens[index + 1:index + 4]:
+            case ['(', path, ')'] if re.fullmatch(_LITERAL, path):
+                paths.add(path[1:-1])
+            case _:
+                return None
+    return paths.pop() if len(paths) == 1 else None
+
+
+def _local_loader(source, route_start, name):
+    """Resolve one named arrow function in the current route initializer."""
+    start = source.rfind('{', max(0, route_start - _MAX_LOADER_PREFIX), route_start) + 1
+    if not start and route_start > _MAX_LOADER_PREFIX:
+        return None
+    prefix = _tokens(source[start:route_start])
+    if prefix.count(name) != 1:
+        return None
+    # Split only top-level bindings in this initializer. Never search an
+    # adjacent route, a nested callback or a component for a matching name.
+    binding, expression, stack = None, [], []
+    for token in prefix:
+        if token in {'{', '}'}:
+            return None
+        if token in {'(', '['}:
+            stack.append(token)
+        elif token in {')', ']'}:
+            if not stack or stack.pop() != {')': '(', ']': '['}[token]:
+                return None
+        if stack or token not in {',', ';'}:
+            expression.append(token)
+            continue
+        if expression and expression[0] in {'var', 'let', 'const'}:
+            expression = expression[1:]
+        if expression[:6] == [name, '=', '(', ')', '=', '>']:
+            binding = expression[6:]
+        expression = []
+    return _single_import(binding) if binding and stack == ['('] else None
+
+
+def _loader_path(source, route_start, value):
+    # New builds emit loader:wrap(loadPosts, "loader") with the import in
+    # a local arrow function alongside a separate component import.
+    tokens = _tokens(value)
+    match tokens:
+        case [wrapper, '(', name, ',', '"loader"' | "'loader'" | '`loader`', ')']:
+            if not all(re.fullmatch(r'[\w$]+', token) for token in (wrapper, name)):
+                return None
+            return _local_loader(source, route_start, name)
+        case _:
+            return _single_import(tokens)
 
 
 def _route_loader(source, route):
@@ -47,9 +108,7 @@ def _route_loader(source, route):
         if len(stack) == 1:
             if token in {',', '}'}:
                 if property_name == 'loader' and value_start is not None:
-                    value = source[value_start:match.start()]
-                    imports = re.findall(r'\bimport\s*\(\s*' + _LITERAL, value)
-                    return imports[0] if len(set(imports)) == 1 else None
+                    return _loader_path(source, marker.start(), source[value_start:match.start()])
                 property_name, value_start = None, None
             elif property_name is None:
                 property_name = token.strip('"\'`')

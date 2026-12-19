@@ -311,6 +311,31 @@ class RelayAssetTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('all-loader.js', paths)
         self.assertLess(len(self.seen), 48)
 
+    async def test_profile_loaders_referenced_by_name_resolve_only_their_own_queries(self):
+        self.sources['assets/runtime-test.js'] = '''
+            function posts(){return init(()=>{
+                setup(),$load=()=>wrap(()=>import(`./original-loader.js`),deps([1,2])),
+                ui=()=>wrap(()=>import(`./unused-test.js`),deps([3])),
+                page=route(`/$username/_profile/`)({
+                    loaderDeps:({search:s})=>({sort:s.sort}),
+                    loader:lazy($load,`loader`), component:lazy(ui,`component`)
+                })
+            })}
+            function all(){return init(()=>{
+                ui=()=>import("./unused-test.js"),
+                $load=()=>wrap(()=>import("./all-loader.js"),deps([4])),
+                page=route("/$username/_profile/all")({loader:lazy($load,"loader")})
+            })}
+        '''
+        await self.assets.bootstrap()
+        self.assertEqual(await self.assets.query('UserOriginalsTimeline'),
+                         ('original-id', [AUTH_PROVIDER, OPTIONAL_PROVIDER]))
+        self.assertEqual([r.url.path.split('/')[-1] for r in self.seen[2:]],
+                         ['original-loader.js', 'original-query.js'])
+        self.assertEqual(await self.assets.query('UserTweets'), ('all-id', []))
+        self.assertEqual([r.url.path.split('/')[-1] for r in self.seen[4:]],
+                         ['all-loader.js', 'all-query.js'])
+
     async def test_entry_overflow_rejects_before_loading_dependencies(self):
         self.sources['entry-test.js'] = ''.join(
             f'import{{x}}from"./assets/shared-{i}.js";' for i in range(ASSETS._MAX_ENTRY_IMPORTS + 1))
@@ -349,6 +374,30 @@ class RelayAssetTests(unittest.IsolatedAsyncioTestCase):
 
 
 class RouteLoaderTests(unittest.TestCase):
+    def test_local_loader_ignores_imports_in_comments_and_strings(self):
+        source = '''
+            const other = "load=()=>import('./other.js')";
+            const load = () => wrap(/* import("./wrong.js") */ () => import("./right.js"));
+            route("/$username/_profile/")({loader: lazy(load, 'loader')});
+        '''
+        self.assertEqual(ASSETS._route_loader(source, '/$username/_profile/'), './right.js')
+
+    def test_unresolved_or_ambiguous_references_do_not_borrow_imports(self):
+        for prefix in (
+            'ui=()=>import("./ui.js")',
+            'load=()=>import("./a.js"),load=()=>import("./b.js")',
+            'load=()=>choice?import("./a.js"):import("./b.js")',
+            'load=()=>import(path)',
+            'load=()=>import("./a.js"),load=unknown',
+            'register(load=()=>import("./nested.js"))',
+            'load=()=>import("./far.js"),' + ' ' * 8192 + 'setup()',
+        ):
+            source = ('function other(){load=()=>import("./before.js")}'
+                      'function current(){' + prefix + ',page=route("/$username/_profile/")({'
+                      'loader:lazy(load,"loader"),component:()=>import("./ui.js")})}')
+            with self.subTest(prefix=prefix[:40]):
+                self.assertIsNone(ASSETS._route_loader(source, '/$username/_profile/'))
+
     def test_loader_ignores_nested_properties_strings_comments_and_adjacent_routes(self):
         source = '''
             const prev=()=>import("./wrong.js");
