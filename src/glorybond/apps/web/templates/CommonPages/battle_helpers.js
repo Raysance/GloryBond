@@ -124,3 +124,20 @@ function battleListWinRate(battles) {
     const known = battles.filter(battle => battle.gameresult === 1 || battle.gameresult === 2);
     return known.length ? (known.filter(battle => battle.gameresult === 1).length / known.length * 100).toFixed(1) + '%' : '—';
 }
+
+// Only a server-rendered annual page opts in. A row in an ordinary list cannot grant it.
+let annualBattleScope = null;
+
+function battleRequest(operation, params, row) {
+    const headers = {'Content-Type': 'application/json'};
+    if (!annualBattleScope) {
+        return fetch('/' + operation + '-battle?' + params.toString(), {method: 'GET', headers});
+    }
+    const scope = row ? row.annualScope : annualBattleScope;
+    if (!scope?.key || !scope.at) throw new Error('战局信息不完整');
+    return fetch('/annual/battle/' + operation, {
+        method: 'POST',
+        headers: {...headers, 'X-Annual-Action': '1'},
+        body: JSON.stringify({...scope, game: params.get('gameSeq')}),
+    });
+}

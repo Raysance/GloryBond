@@ -117,10 +117,40 @@ function tabs(labels,y,act,id='pick',start=24,w=352){
    stop(id+i,x,y,dx,branch?67:44,v,[id,i])
  })
 }
+// Measure the complete line before painting. Labels can give way to long names
+// without squeezing every number into the same style as its surrounding text.
+function statLine(y,parts,{x=200,limit=350,gap=10,color=muted,size=14,align='center'}={}){
+ const runs=parts.filter(Boolean).map((part,i)=>{
+   const [value,z=size,tint=color,weight=520,space=gap,bound=limit]=Array.isArray(part)?part:[part]
+   ctx.font=weight+' '+z+'px Year, "PingFang SC", "Microsoft YaHei", sans-serif'
+   return {value,z,tint,weight,pad:i?space:0,w:min(bound,ctx.measureText(String(value)).width)}
+ })
+ const width=runs.reduce((sum,p)=>sum+p.w+p.pad,0)
+ if(!width)return
+ const k=min(1,limit/width),height=max(...runs.map(p=>p.z))
+ let left=x-(align==='left'?0:align==='right'?width*k:width*k*.5)
+ for(const p of runs){
+   left+=k*p.pad
+   txt(p.value,left,y+(height-p.z)*.22,p.z*k,p.tint,p.weight,'left','Year',p.w*k)
+   left+=k*p.w
+ }
+}
+function metricParts(value,label,z=22,color=ink,space=13){
+ const small=max(12.5,min(15,z*.53))
+ return [[value,z,color,680,space],[label,small,color===ink?muted:color,510,4]]
+}
+function winLossParts(n,w,z=22){
+ return [...metricParts(w,'胜',z,ink,21),...metricParts(n-w,'负',z,ink,14)]
+}
+function recordLine(y,label,n,w,z=32,limit=346){
+ statLine(y,[label,...metricParts(n,'局',z,ink,8),...winLossParts(n,w,round(z*.7))],{limit})
+}
 function statrow(labels,values,y,x=21,w=358){
  const dx=w/labels.length;values.forEach((v,i)=>{let cx=x+(i+.5)*dx
  if(i)stroke([[x+i*dx,y-9],[x+i*dx,y+29]],'#7696ab60',.8)
- txt(v,cx,y,22,ink,700,'center','Year',dx-5);txt(labels[i],cx,y+26,12.5,muted,500)})
+ if(Array.isArray(v))statLine(y,v,{x:cx,limit:dx-8})
+ else txt(v,cx,y,22,ink,700,'center','Year',dx-5)
+ txt(labels[i],cx,y+26,12.5,muted,500)})
 }
 function ease(x){return 1-pow(1-C(x,0,1),3)}
 function pulse(x){return sin(PI*C(x,0,1))}
@@ -193,9 +223,9 @@ function waiting(page=S.page){return pendingQuestion(page)!=null}
 function firstMatch(){
  const game=D.sections[0].first,heroes=D.sections[1].rows
  copy(()=>{
-  chapterLine('开年第一局',78)
-  txt('还记得你选了谁吗？',200,129,26,ink,710)
-  txt(roundLabel(game),200,173,17,teal,620)
+  chapterLine('月度战绩',78)
+  txt('今年第一局，你选了谁？',200,129,26,ink,710)
+  txt(roundLabel(game),200,173,17,muted,580)
   txt(joinNotes(game.lane,elapsedLabel(game),game.won?'胜利':'失败',[game.k,game.d,game.a].join(' / ')),200,206,15,muted,560)
  })
  game.choices.forEach((name,j)=>{
@@ -211,7 +241,6 @@ function firstMatch(){
 }
 function month(){
  if(waiting())return firstMatch()
- const first=D.sections[0].first
  const opening=S.guesses?.[1]!=null&&S.guesses[1]!==-1&&S.just
  const appear=opening?ease(revealPhase()):1
  const i=S.pick,months=D.sections[0].months,[n,w]=months[i]
@@ -219,18 +248,11 @@ function month(){
  const point=(j,v)=>[39.75+j*29.15,y0-(7+v/peak*120)*ease((stagger*appear-j*.017)/.72)]
  const coords=months.map(([v],j)=>point(j,v))
  copy(()=>{
-  if(opening||book.all.length){
-   avatar(first.icon,80,74,21,true)
-   txt('开年首局  ·  '+first.name,115,62,19,ink,720,'left','Year',250)
-   txt(joinNotes(first.mode,first.time,[first.k,first.d,first.a].join(' / ')),115,88,13.2,teal,570,'left','Year',234)
-   txt('›',357,74,23,royal,565)
-   roundLink('openingMatch',first,200,74,334,55)
-   if(appear<1)shineAt(80,74,73,pulse(revealPhase()))
-  }else chapterLine('月度战绩',76)
-  timeNumber(D.summary.n,181,142,D.summary.n>999?63:78,ink)
-  txt('局',276,163,21,gold,620)
-  txt('打了 '+D.summary.days+' 天，共 '+periodLabel(D.summary.seconds),200,207,16,ink,590)
-  statrow(['胜场','胜率','MVP'],[D.summary.w,ratio(D.summary.w,D.summary.n),D.summary.mvp],251)
+  chapterLine('月度战绩',76)
+  const sum=D.summary
+  statLine(140,[[sum.n,sum.n>999?63:74,ink,730],['局',19,muted,510,8]])
+  txt('出战 '+sum.days+' 天    ·    '+periodLabel(sum.seconds),200,205,15,muted,535)
+  statrow(['胜场','胜率','MVP'],[sum.w,ratio(sum.w,sum.n),sum.mvp],251)
  })
  lead(()=>{
   const [x,y]=coords[i]
@@ -255,21 +277,22 @@ function month(){
      haze(a,b,27,36,'#ffeeadf3');shineAt(a,b,51)
      circle(a,b,8,'#fbf6e2','#ac7b3c',1)
      circle(a,b,4.8,'#c6883d')
-     timeNumber(n,a,b-27,23,'#764714')
+     timeNumber(n,a,b-27,23,ink)
    }else circle(a,b,3.3,'#f0fff8','#2e7a9c',1.7)
-   txt(j+1,a,y0+19,13.5,on?gold:muted,on?755:560)
+   txt(j+1,a,y0+19,13.5,on?ink:muted,on?755:510)
    stop('month'+j,a,418,29.15,192,(j+1)+' 月',['pick',j])
   }
  },205,403)
  copy(()=>{
    const day=D.cutoff.slice(8,10),partial=i===Number(D.cutoff.slice(5,7))-1
-   txt((i+1)+' 月'+(partial?'（至 '+day+' 日）':'')+'    '+n+' 局   ·   '+w+' 胜 '+(n-w)+' 负',200,550,21,ink,715)
+   const monthLabel=(i+1)+' 月'+(partial?'（至 '+day+' 日）':'')
    const near=D.sections[0].company[i]
-   txt(near.count?peerLine(near):n?'这个月的胜率是 '+pct(w,n)+'。':'这个月没有开局记录。',200,589,15,teal,620,'center','Year',352)
-   if(n&&near.common?.mode){
-     txt(modeLabel(near.common)+'   ›',200,628,13.5,royal,585)
-     stop('monthMatches',200,628,265,39,'查看本月对局',['matchScope',{month:i+1}])
-   }
+   if(n){
+     recordLine(545,[monthLabel,partial?14:17,muted,600],n,w,30)
+     if(near.count)peerStat(near,588)
+     else statLine(588,['胜率',[pct(w,n),18,ink,680]])
+   }else txt(monthLabel+' 没有开局记录',200,560,16,muted)
+   if(n)modeLink('monthMatches',near.common,{month:i+1},628,265)
  },1)
 }
 function hero(){
@@ -301,14 +324,15 @@ function streak(){
  copy(()=>{
    const g=questions[6]
    if(waiting()){
-    txt('这 '+n+' 连胜里',200,367,15,teal,590)
+    txt('这 '+n+' 连胜里',200,367,15,muted,520)
     txt(g.title,200,412,23,ink,690,'center','Year',356)
     g.options.forEach(({name},j)=>call('streakGuess'+j,81+j*119,488,111,name,['resolve',j]))
     questionCount(584)
     return
    }
-   const text=g?.detail||joinNotes(modeLabel(list.common),list.together?'和群友同队 '+list.together+' 局':'')
-   txt(text,200,353,16,ink,590,'center','Year',356)
+   if(!g?.detail&&list.common?.mode){
+     modeLink('streakMatches',list.common,{streak:[run[0].time,run.at(-1).time]},353,238)
+   }else txt(g?.detail||(list.together?'和群友同队 '+list.together+' 局':''),200,353,16,ink,590,'center','Year',356)
    for(let row=0;row<(total>7?2:1);row++){
     const count=row?total-split:split,start=page+(row?split:0),y=(total>7?408:439)+row*64,gap=min(58,334/count)
     const x0=200-gap*(count-1)*.5
@@ -329,11 +353,15 @@ function streak(){
        stop('run'+j,x,541,44,48,side>0?'后面的连胜':'前面的连胜',['pick',j])
      }
    }
-   txt(joinNotes('第 '+(i+1)+' 胜',b.mode,b.time)+'  ›',200,525,14,royal,600,'center','Year',289)
-   roundLink('winDetail',b,200,549,263,81)
-   txt(fullName(b.name)+'     '+[b.k,b.d,b.a].join(' / '),200,561,20,ink,710,'center','Year',335)
-   const team=b.mates.join('、')
-   txt(team?'同队    '+team:'这局没遇到群友',200,607,14,teal,600,'center','Year',348)
+   const stats=fullName(b.name)+'    '+[b.k,b.d,b.a].join(' / ')
+   ctx.font='690 20px Year,sans-serif'
+   const width=min(218,ctx.measureText(stats).width),divider=200+(53-width)*.5
+   txt('第 '+(i+1)+' 胜',divider-13,539,14,muted,570,'right','Year',55)
+   stroke([[divider,531],[divider,547]],'#8199af70',1)
+   txt(stats,divider+13,538,20,ink,690,'left','Year',width)
+   matchLabel('winDetail',roundLabel(b),200,579,246)
+   roundLink('winDetail',b,200,580,257,44)
+   if(b.mates.length)statLine(623,['同队',[b.mates.join('、'),15,ink,660,10,295]])
  },1)
 }
 function moments(){
@@ -363,7 +391,7 @@ function moments(){
     timeNumber(s,61,412,39,'#fff5ce','left')
     if(b.won)icon('win',301,414,65)
     else txt('失败',305,414,18,'#fdc1ac',600)
-    txt(joinNotes(b.mode,b.time,time)+'  ›',200,463,14,'#c4e1fe',610,'center','Year',284)
+    matchLabel('highlightMatch',joinNotes(b.mode,b.time,time),200,463,284,true)
     txt(b.k+' / '+b.d+' / '+b.a,136,504,21,'#ffedc1',690)
     txt(grade(b.score,1),270,504,21,'#ffedc1',690)
     txt('击杀 / 死亡 / 助攻',136,535,12,'#dfebff')
@@ -385,7 +413,7 @@ function quiz(){
   txt('出场最多的三位英雄里',200,123,19,ink,590)
   txt('用谁时胜率最高？',200,167,29,ink,730)
   const common=q.options[q.correct].common
-  if(common?.mode)txt('这个英雄打过 '+common.count+' 局'+common.mode,200,215,14,teal,580,'center','Year',340)
+  if(common?.mode)txt('这个英雄打过 '+common.count+' 局'+common.mode,200,215,14,muted,540,'center','Year',340)
  })
  q.options.forEach((b,j)=>{
   const x=80+j*120,y=j===1?354:383,key='guess'+j,press=pressure(key)
@@ -471,13 +499,10 @@ function gallery(){
  })
  copy(()=>{
   ctx.save();ctx.translate(0,45*(1-copyIn));ctx.globalAlpha*=copyIn
-  statrow(['出场','胜率','MVP'],[b.n+' 局',pct(b.w,b.n),b.mvp+' 次'],436,32,336)
-  txt(b.days+' 天     ·     '+b.w+' 胜 '+(b.n-b.w)+' 负     ·     最高 '+grade(b.best,1)+' 分',200,506,15,ink,615)
-  txt('场均评分 '+grade(b.score)+'     /     累计 '+b.k+' 杀 '+b.d+' 死 '+b.a+' 助攻',200,535,13.5,muted,560,'center','Year',352)
-  if(b.common?.mode){
-   txt(modeLabel(b.common)+'   ›',200,564,13.5,teal,590)
-   stop('heroMatches',200,563,220,36,'查看英雄对局',['matchScope',{hero:b.name}])
-  }
+  statrow(['出场','胜率','MVP'],[metricParts(b.n,'局',25),pct(b.w,b.n),metricParts(b.mvp,'次',25)],430,32,336)
+  statLine(496,[[b.days+' 天',15,muted],...winLossParts(b.n,b.w,17),['最高评分',14,muted,515,18],[grade(b.best,1),17,ink,660,5]])
+  txt('场均评分 '+grade(b.score)+'    ·    '+b.k+' 杀  '+b.d+' 死  '+b.a+' 助攻',200,531,14,muted,525,'center','Year',345)
+  modeLink('heroMatches',b.common,{hero:b.name},565,220,37)
   rows.slice(0,5).forEach((v,j)=>{
    let x=46+j*43
    avatar(v.icon,x,611,j===i?18.5:15,j===i,'hero'+j)

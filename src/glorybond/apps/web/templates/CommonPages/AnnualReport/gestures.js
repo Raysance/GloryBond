@@ -43,6 +43,21 @@ function wheelGesture(wheel,e,now){
  return null
 }
 
+// A canvas tap is handled on pointerup. Its compatibility click can land on
+// a newly opened dialog, or on the avatar that has just moved to the centre.
+function guardCanvasClicks(doc){
+ let until=0
+ // A fresh press is always independent. Some WebViews report detail=0
+ // for touch clicks, including the click following a replaced button.
+ for(const type of ['pointerdown','keydown'])doc.addEventListener(type,()=>{until=0},true)
+ doc.addEventListener('click',e=>{
+   if(!until||performance.now()>until)return
+   until=0
+   e.preventDefault()
+   e.stopImmediatePropagation()
+ },true)
+ return ()=>{until=performance.now()+600}
+}
 // Native toolbar buttons are outside the canvas gesture surface.
 function protectControls(root){
  let press=null

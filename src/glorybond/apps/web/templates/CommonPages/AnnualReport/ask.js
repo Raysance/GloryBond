@@ -1,4 +1,5 @@
 let filters={},serial=0,controller=null,turn=''
+const questionHint=$('question').placeholder
 const querySession=shortLink?Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join(''):''
 function queryAuth(){
  if(!shortLink)return 'Bearer '+location.hash.slice(1)
@@ -161,7 +162,7 @@ async function inquire(q,again=null){
   if(!$('battle').open)for(const stamp of stamps){
     const g=book.at.get(stamp)
     if(!g)continue
-    const link=makeButton(joinNotes(g.mode,g.time)+'  ›',()=>openBattle(g))
+    const link=makeButton(joinNotes(g.mode,g.time),()=>openBattle(g))
     link.className='chatRound'
     pair.append(link)
   }
@@ -197,7 +198,7 @@ function openInquiry(scope){
     activeScope=current;turn=''
     $('bodytext').replaceChildren()
     $('question').value=''
-    $('question').placeholder='想问点什么？'
+    $('question').placeholder=questionHint
  }
  filters={...scope};chips()
  $('inquiry').hidden=!online

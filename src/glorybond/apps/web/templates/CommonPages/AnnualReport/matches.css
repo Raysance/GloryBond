@@ -1,4 +1,5 @@
-#rounds{min-height:40px;margin-left:auto;flex-shrink:0;font-size:13px;font-weight:500;letter-spacing:.01em;padding:0 3px;color:#184567;text-shadow:0 1px 4px #fff,0 0 6px #fff}
+#rounds{display:flex;align-items:center;gap:4px;min-height:42px;margin-left:auto;flex-shrink:0;font-size:13px;line-height:1;padding:0 4px;color:#183956;text-shadow:0 1px 2px #fff,0 0 7px #fff}
+#rounds:before{background-image:var(--navMenu)}
 #rounds:not([hidden])+#ask{margin-left:0}
 #world:is([data-night],[data-illustrated]) #rounds{color:#fff6dc;text-shadow:0 1px 3px #051a38,0 0 8px #051a38}
 #world[data-flying] #rounds{visibility:hidden}
@@ -12,24 +13,29 @@
 .matches :is(b,strong){font-weight:630}
 .matches small{display:block;color:#bed4e8;line-height:1.55;font-size:12px}
 #matchModes{display:flex;gap:6px;overflow:auto;flex-shrink:0;margin:6px 0 0;padding-bottom:6px;scrollbar-width:none}
-#matchModes button,.matchMore{font-size:13.5px;flex:none;min-height:36px;padding:5px 10px;color:#d6eaff;border:1px solid #6890bf91;background:#14345966;border-radius:3px}
-#matchModes button[aria-pressed=true]{border-color:#e2c58b;color:#ffe3ac;background:linear-gradient(#bc945633,#ecbf824a)}
-.matchTotals{color:#cce0f4;text-align:center;font-size:13px;line-height:1.55;padding:8px 0 11px}
+#matchModes button[aria-pressed=true]{color:#fffbe8;text-shadow:0 1px 2px #67411b;border-image:var(--amber2) 5 29 5 25 fill/4px 22px 4px 19px stretch}
+.matchTotals{display:flex;align-items:baseline;justify-content:space-around;color:#c4d8ee;font-size:12px;padding:10px 0 13px;white-space:nowrap}
+.matchTotals b{font:620 clamp(15px,4.3vw,18px) Year,"PingFang SC",sans-serif;color:#f5faff}
+.matchTotals span:last-child{display:flex;flex-direction:row-reverse;align-items:baseline;gap:4px}
 .matchRow{width:100%;display:grid;grid-template-columns:38px 1fr auto 22px 10px;align-items:center;gap:9px;padding:11px 5px;text-align:left;border-bottom:1px solid #b6ccea42;font-size:14px}
 .matches :is(.rowInfo,.rowScore){font-family:Year,"PingFang SC",sans-serif}
 .matchRow .rowScore{text-align:right;white-space:nowrap}
-.matchRow .go{color:#b2d1f2;font-size:20px}
+.matchRow .go,#mateList button:after{width:10px;height:16px;background:var(--navArrow) center/contain no-repeat;filter:brightness(1.35)}
+#mateList button:after{content:"";flex:none}
+#teamNote:empty{display:none}
 .matchRow .won,.matchRow .lost{text-align:center;font-size:16px}
 .matchMore{display:block;margin:10px auto 0}
 .match-hero,.match-missing{width:39px;height:39px;border-radius:50%;display:inline-block;object-fit:cover;background:#142d4e;box-shadow:0 0 0 1.5px #c6def1c9}
 .match-missing{font-size:10px;line-height:1.25;text-align:center}
-.matches .won{color:#ffdfa0}
-.matches .lost{color:#ffb6aa}
+.matches .won{color:#f4f9ff}
+.matches .lost{color:#b5cde5;font-weight:500}
 @media(max-width:360px){
  .matches{padding-left:7px;padding-right:7px}
  .matches header{font-size:16px}
  .matchRow{gap:5px;font-size:13px;padding:9px 1px}
- #rounds{font-size:12px}
+ #rounds,#ask{font-size:12px;gap:2px;padding:0 2px}
+ #rounds:before,#ask:before{width:24px;height:24px}
+ nav{gap:4px}
 }
 /* The popup is just a viewport. BattleDetail owns the contents and its breakpoints. */
 #battle{width:min(1060px,calc(100vw - 20px));height:min(806px,calc(100vh - 58px));height:min(806px,calc(100dvh - 58px));

@@ -91,8 +91,10 @@ function streakQuestion(run){
  }
  if(run.length<4||run.some(g=>!g.name))return
  const same=run.slice(1).filter((g,i)=>g.name===run[i].name).length,change=run.length-1-same
- return compare(same,change,'赢了之后，你更常换英雄吗？',
-   ['继续用原英雄','换英雄','一样多'],'沿用上局英雄 '+same+' 次，换英雄 '+change+' 次')
+ const detail=!change?'这 '+run.length+' 局，你用的都是'+run[0].name:
+   !same?'每赢一局，你都会换个英雄':'继续用上局英雄 '+same+' 次，换英雄 '+change+' 次'
+ return compare(same,change,'换个英雄，还是接着用上一局的？',
+   ['继续用原英雄','换英雄','一样多'],detail)
 }
 // Compare all eligible teammates. Ties are checked at the same precision the player sees.
 const minimumShared=10

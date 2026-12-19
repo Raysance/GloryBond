@@ -627,16 +627,18 @@ class BattlePowerHistory:
 def mark_battle_power_failed(gameseq, reason, candidate=None):
     return BattlePowerHistory.mark_failed(gameseq, reason, candidate)
 
-def battle_power_process(gameSvrId, relaySvrId, gameseq, pvptype, roleid, spoiler_info=None, from_web=False, official_priority="normal", save_power_history=True, gen_image=True, with_ai_analysis=False):
+def battle_power_process(gameSvrId, relaySvrId, gameseq, pvptype, roleid, spoiler_info=None, from_web=False, official_priority="normal", save_power_history=True, gen_image=True, with_ai_analysis=False, *, archive_only=False):
 
     spoiler_info = spoiler_info or {}
     progress = None
     is_owner = False
-    if (not spoiler_info):
+    if archive_only or not spoiler_info:
         saved_power_data = BattlePowerHistory.load(gameseq)
         if saved_power_data:
             return BattlePowerHistory.saved_response(
                 saved_power_data, gen_image, with_ai_analysis, gameseq=gameseq, roleid=roleid)
+        if archive_only:
+            raise LookupError("该局尚无已保存的底蕴分析")
         if BattlePowerHistory.failed_exists(gameseq):
             raise Exception(f"battle_power_process_skipped_failed: GameSeq={gameseq}")
         if save_power_history:

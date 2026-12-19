@@ -53,6 +53,19 @@ class ResonanceSharingTests(unittest.TestCase):
         self.assertIsNone(detail['blueRoles'][0]['battleStats']['gradeGame'])
         self.assertIsNone(detail['blueRoles'][0]['basicInfo']['userId'])
 
+    def test_annual_actions_never_request_live_data_if_the_archive_disappears(self):
+        power = import_project_module('glorybond.features.game.battle_power')
+        args = dict(gameSvrId='1', relaySvrId='2', gameseq='123', pvptype=4, roleid='42', archive_only=True)
+        with (patch.object(ZFUNC, 'fetch_battle', return_value=None),
+              patch.object(ZFUNC, 'wzry_get_official') as camp,
+              patch.object(ZFUNC, 'coplayer_process') as lookup,
+              patch.object(power.BattlePowerHistory, 'load', return_value=None)):
+            self.assertEqual(ZFUNC.btldetail_process(**args), (None, None, None))
+            with self.assertRaises(LookupError):
+                ZFUNC.battle_power_process(**args)
+            lookup.assert_not_called()
+            camp.assert_not_called()
+
     def test_web_share_renders_saved_resonance_and_unknown_identities(self):
         detail = detail_fixture()
         with patch.object(ZFUNC, 'fetch_battle', return_value=detail), \

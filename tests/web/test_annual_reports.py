@@ -248,7 +248,12 @@ class WebTests(Example, unittest.TestCase):
             )
             self.assertIn("basicInfo.roleName", page.text)
             self.assertIn("battle:close", page.text)
-            self.assertIn("battle:ask", page.text)
+            self.assertNotIn("battle:ask", page.text)
+            self.assertEqual(page.context["gameSeq"], "-987654321012345678")
+            self.assertEqual(
+                page.context["annual_scope"], {"key": "example", "at": "07080939"}
+            )
+            self.assertIn("battleRequest('analyze', params)", page.text)
             self.assertNotIn(self.token, page.text)
             self.assertEqual(page.context["key"], "")
             self.assertNotIn("x-frame-options", page.headers)
@@ -264,6 +269,165 @@ class WebTests(Example, unittest.TestCase):
             self.config.write_text("disabled for match view")
             self.assertEqual(self.client.get(path).status_code, 404)
             self.assertEqual(lookup.call_count, 2)
+
+    def test_player_list_reuses_template_and_limits_unpublished_players_to_shared_matches(
+        self,
+    ):
+        self.share_example()
+        self.config.write_text("published")
+        seq = -987654321012345678
+        row = {
+            "game_seq": seq,
+            "role_name": "另一位",
+            "avatar": "",
+            "ended": 1783475749,
+            "duration": 1009,
+            "mode": "排位赛五排",
+            "game_type": 4,
+            "hero_id": 12,
+            "hero_name": "甲",
+            "hero_icon": "",
+            "won": False,
+            "mvp": True,
+            "kill_count": 5,
+            "death_count": 4,
+            "assist_count": 8,
+            "game_grade": 7.2,
+        }
+        source = "/annual/player?key=example&at=07080939&player=72"
+        selected = {"role_id": 72, "user_id": 52}
+        with (
+            patch.object(web, "battle_at", return_value=seq),
+            patch.object(web, "annual_participant", return_value=selected) as member,
+            patch.object(
+                web,
+                "annual_player_games",
+                return_value=[row, dict(row, ended=row["ended"] + 60)],
+            ) as archive,
+        ):
+            page = self.client.get(source)
+            self.assertEqual(page.template.name, "CommonPages/SingleBattleList.html")
+            self.assertEqual(page.context["key"], "")
+            self.assertNotIn(self.token, page.text)
+            member.assert_called_once_with("mock", seq, 72)
+            data = self.client.get(page.context["data_url"]).json()
+            self.assertEqual(archive.call_args.args[1]["role_id"], 73)
+            self.assertEqual(data["profile"]["targetRoleId"], "72")
+            (game,) = data["btlist"]["list"]
+            self.assertEqual(game["gameSeq"], str(seq))
+            self.assertEqual((game["gameresult"], game["losemvp"]), (2, 1))
+            self.assertNotIn("user_id", game)
+            view = dict(game["annualScope"], game=str(seq))
+            detail = self.client.get("/annual/battle", params=view)
+            self.assertEqual(detail.template.name, "CommonPages/BattleDetail.html")
+            self.assertIn(f"/battle-data/{seq}?roleid=72", detail.text)
+            self.assertNotIn("battle:close", detail.text)
+            self.assertEqual(
+                self.client.get(
+                    "/annual/battle", params=dict(view, game="123")
+                ).status_code,
+                404,
+            )
+            member.return_value = None
+            self.assertEqual(self.client.get(source).status_code, 404)
+            self.assertEqual(
+                self.client.get("/annual/battle", params=view).status_code, 404
+            )
+
+    def test_player_with_a_public_report_uses_their_own_published_history(self):
+        self.share_example()
+        player = self.players.pop("1")
+        self.players["peer"] = player
+        self.manifest["roster"] = reports.roster_hash(self.players)
+        self.manifest["profiles"][reports.role_id(player)]["publicKey"] = "peer"
+        self.manifest_path.write_text(json.dumps(self.manifest))
+        self.config.write_text("published")
+        with (
+            patch.object(web, "battle_at", return_value=123),
+            patch.object(
+                web, "annual_participant", return_value={"role_id": 72, "user_id": 52}
+            ),
+            patch.object(web, "annual_player_games", return_value=[]) as archive,
+        ):
+            self.client.get("/annual/player?key=example&at=07080939&player=72&data=1")
+            self.assertEqual(archive.call_args.args[1]["role_id"], 72)
+
+    def test_actions_derive_perspective_and_delivery_on_server_only(self):
+        self.share_example()
+        self.config.write_text("published")
+        seq = 9223372036854775806
+        row = {
+            "role_id": 73,
+            "user_id": 53,
+            "has_power": True,
+            "params": {
+                "pvptype": 5,
+                "gameSvrId": 1,
+                "relaySvrId": 2,
+                "other": "secret",
+            },
+        }
+        scope = {"key": "example", "at": "07080939", "game": str(seq)}
+        headers = {"Origin": "https://example.invalid", "X-Annual-Action": "1"}
+        self.store.lpush = Mock()
+        self.store.sismember = Mock(return_value=False)
+        self.store.sadd = Mock()
+
+        def submit(operation, **overrides):
+            return self.client.post(
+                "/annual/battle/" + operation,
+                json=dict(scope, **overrides),
+                headers=headers,
+            )
+
+        with (
+            patch.object(web, "battle_at", return_value=seq),
+            patch.object(web, "annual_participant", return_value=row) as member,
+        ):
+            self.assertEqual(
+                self.client.post("/annual/battle/share", json=scope).status_code, 403
+            )
+            self.assertEqual(submit("share", Special=True).status_code, 403)
+            self.assertEqual(submit("analyze", game="1").status_code, 404)
+            self.assertEqual(submit("analyze", at="07080935").status_code, 404)
+            self.assertEqual(submit("arbitrary").status_code, 403)
+            member.return_value = None
+            self.assertEqual(submit("share", view="78").status_code, 404)
+            member.return_value = row
+            row["has_power"] = False
+            self.assertEqual(submit("analyze").status_code, 409)
+            self.store.lpush.assert_not_called()
+            self.assertTrue(submit("share").json()["success"])
+            member.assert_called_with("mock", seq, 73)
+            key, value = self.store.lpush.call_args.args
+            self.assertEqual(key, "hok:queue:battle:share")
+            params = json.loads(value)
+            self.assertEqual(
+                params,
+                {
+                    "pvptype": 5,
+                    "gameSvrId": 1,
+                    "relaySvrId": 2,
+                    "gameseq": str(seq),
+                    "roleid": "73",
+                    "archive_only": True,
+                },
+            )
+            self.assertEqual(submit("share").status_code, 429)
+            row["has_power"] = True
+            self.assertTrue(submit("analyze").json()["success"])
+            key, value = self.store.lpush.call_args.args
+            self.assertEqual(key, "hok:queue:battle:analyze")
+            self.assertEqual(
+                json.loads(value),
+                {"Special": False, "game_params": dict(params, Special=False)},
+            )
+            self.assertTrue(submit("like").json()["success"])
+            self.store.sadd.assert_called_once_with("hok:battle:liked_ids", str(seq))
+            self.players["example"]["personal_report"] = False
+            self.config.write_text("revoked")
+            self.assertEqual(submit("like").status_code, 404)
+            self.assertEqual(self.store.lpush.call_count, 2)
 
     def test_short_link_requires_explicit_publication_and_current_role(self):
         role = self.share_example()

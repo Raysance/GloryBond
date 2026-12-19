@@ -202,6 +202,20 @@ test('Hero 563 keeps the full face inside wide, narrow and three-panel crops', (
     }
 });
 
+test('The dual-character print keeps the right-hand face in the finale and poster', () => {
+    let crop;
+    const page = script('artwork.js', {
+        min: Math.min, max: Math.max, C: (x, a, b) => Math.min(b, Math.max(a, x)),
+        A: {p182: {width: 828, height: 652}}, ctx: {drawImage(...args) { crop = args; }},
+    });
+    for (const [w, h] of [[122, 435], [145, 402], [160, 328]]) {
+        page.printAt(182, 0, 0, w, h, .5, .43, 1.04);
+        const [, x, y, width, height] = crop;
+        assert.ok(x > 300 && x <= 517 && x + width >= 623);
+        assert.ok(y <= 162 && y + height >= 293);
+    }
+});
+
 test('Compatibility clips loop combat without replaying the march', () => {
     const {page, videos} = fallback(0);
     for (const lane of [0, 2, 3]) {
@@ -231,7 +245,7 @@ test('All five cameras land above the fight, with the wave inside the portrait f
     for (let i = 0; i < 5; i++) {
         const view = map.flight(1, i, 0, 0);
         const height = view.cam[1];
-        assert.ok(i === 4 ? height > 34 && height < 39 : height > 27 && height < 32);
+        assert.ok(i === 1 ? height > 27 && height < 32 : height > 35 && height < 39);
         if (i === 4) continue;
         const wave = map.laneWave([0, 2, 1, 2][i], view.routeSeconds, view.routeSeconds);
         for (const unit of wave) {
@@ -241,25 +255,36 @@ test('All five cameras land above the fight, with the wave inside the portrait f
     }
 });
 
-test('Roaming passes the river pit in five seconds and stays in farm lane for the entire orbit', () => {
+test('Support goes to farm first and keeps moving through mid and the friendly jungle back to farm', () => {
     const map = mapView();
-    assert.equal(vm.runInContext('routeSeconds[1]', map), 5);
+    const approach = vm.runInContext('routeSeconds[1]', map);
     const loop = vm.runInContext('orbitSeconds', map);
+    assert.equal(approach, 5);
     assert.equal(loop % 2, 0);
-    const farm = map.flight(1, 3, 0, 0);
-    let passed = false;
-    for (let step = 0; step <= (5 + loop) * 50; step++) {
-        const t = step / 50;
-        const view = map.flight(.46 + .54 * Math.min(1, t / 5), 1, 0, t, 1, 1, Math.max(0, t - 5));
-        assert.ok(view.look[2] > view.look[0]);
-        const distance = Math.hypot(view.look[0] - 29, view.look[2] - 37);
-        if (distance < 5) passed = true;
-        if (t >= 5) {
-            assert.ok(view.cam[1] > 27 && view.cam[1] < 32 && distance > 45);
-            assert.ok(Math.hypot(view.look[0] - farm.look[0], view.look[2] - farm.look[2]) < 3);
+    const pose = t => map.flight(.46 + .54 * Math.min(1, t / approach), 1, 0, t,
+        1, 1, Math.max(0, t - approach));
+    const near = ([x,,z], a, b) => Math.hypot(x - a, z - b) < 6;
+    for (let t = 1.5; t < approach; t += .1) assert.ok(pose(t).look[2] > 65);
+    let last = pose(approach).look;
+    assert.ok(near(last, 70, 71));
+    const stops = [[30,34], [0,2], [-5,31], [3,52], [70,71]];
+    for (let step = 1; step <= loop * 50; step++) {
+        const view = pose(approach + step / 50), pos = view.look;
+        const speed = 50 * Math.hypot(pos[0] - last[0], pos[2] - last[2]);
+        assert.ok(speed > 2 && speed < 12, 'no stops or jumps');
+        assert.ok(view.cam[1] > 27 && view.cam[1] < 36);
+        assert.ok(pos[0] > -10 && pos[2] > 0, 'stay away from clash lane and enemy base');
+        if (stops.length && near(pos, ...stops[0])) stops.shift();
+        last = pos;
+    }
+    assert.equal(stops.length, 0);
+    assert.deepEqual(pose(approach).pose, pose(approach + loop).pose);
+    for (const t of [approach, approach + loop]) {
+        const pre = pose(t - .001).look, at = pose(t).look, post = pose(t + .001).look;
+        for (const axis of [0, 2]) {
+            assert.ok(Math.abs(post[axis] + pre[axis] - 2 * at[axis]) < .0003);
         }
     }
-    assert.ok(passed);
 });
 
 test('Each lane sends one group per side, settles in facing pairs and stays in combat', () => {
@@ -470,6 +495,73 @@ test('A sideways drag over a toolbar button cannot turn a page via a synthesized
     assert.ok(!blocked);
 });
 
+test('A handled tap cannot activate the next hero, dialog row or new chapter button a second time', () => {
+    const listeners = {};
+    let now = 50, blocked = 0;
+    const page = script('gestures.js', {performance:{now:()=>now}});
+    const handled = page.guardCanvasClicks({
+        addEventListener(type, listener, capture) {
+            assert.equal(capture, true);
+            listeners[type] = listener;
+        },
+    });
+    const click = detail => listeners.click({
+        detail, preventDefault() {}, stopImmediatePropagation() { blocked++; },
+    });
+    handled();
+    click(1);
+    click(1);
+    assert.equal(blocked, 1);
+    handled();
+    click(0);
+    assert.equal(blocked, 2, 'some webviews omit click detail');
+    for (const type of ['pointerdown', 'keydown']) {
+        handled();
+        listeners[type]();
+        click(1);
+    }
+    handled();
+    now += 700;
+    click(1);
+    assert.equal(blocked, 2, 'independent rapid taps, keyboard and later clicks still work');
+});
+
+test('A mode count opens the filtered list, keeps its other tabs and never selects a round on its own', () => {
+    const elements = {};
+    const element = () => ({
+        children: [], append(...items) { this.children.push(...items); },
+        replaceChildren(...items) { this.children = items; },
+        setAttribute(key, value) { this[key] = value; },
+        remove() {}, showModal() { this.open = true; },
+    });
+    const $ = key => elements[key] ??= element();
+    const page = script('matches.js', {
+        $, S:{}, document:{createElement:element}, waiting:()=>false,
+        makeButton:(title, click)=>({...element(), title, click}), ratio:()=>'', matchArt:{}, files:{},
+        two:n=>String(n).padStart(2,'0'),
+    });
+    page.book = page.makeBook({
+        mode:['排位赛五排','巅峰赛'], hero:['甲','乙'], lane:['打野','中路'], mate:['队友'],
+        games:Array.from({length:69}, (_, i)=>[
+            '07.20 '+String(10+Math.floor(i/60))+':'+String(i%60).padStart(2,'0'),
+            i<63?0:1, 880, 1, i===0?1:0, i<5?0:1, 1, 9, 0, 3, i<68?[[0,1]]:[], 155,
+        ]),
+    });
+    page.openBattle = () => assert.fail('unrequested detail');
+    page.openRounds({mate:'队友'}, '排位赛五排');
+    assert.ok($('matchList').open);
+    const count = () => $('matchResults').children[0].children[0].children.map(item=>item.textContent??item).join('');
+    assert.match(count(), /^63 局/);
+    assert.equal($('matchModes').children[1]['aria-pressed'], 'true');
+    $('matchModes').children[0].click();
+    assert.match(count(), /^68 局/);
+    page.openRounds({lane:'打野'}, '排位赛五排');
+    assert.match(count(), /^5 局/);
+    page.openRounds({hero:'乙'});
+    assert.match(count(), /^1 局/);
+    assert.equal(page.book.select({streak:['07.20 10:59','07.20 11:02']}).length, 4);
+});
+
 test('Match list intersects teammate, partner hero, lane, month and midnight', () => {
     const m = script('matches.js', {});
     const b = m.makeBook({
@@ -543,4 +635,27 @@ test('Missing or invalid opponent power never enters the teammate mean', () => {
     });
     assert.equal(b.opponents.get('搭档').n,2);
     assert.equal(b.opponents.get('搭档').mean,26);
+});
+
+test('Only annual windows post a report-bound action, and no ordinary credentials are forwarded', async () => {
+    const calls = [];
+    const page = script('../battle_helpers.js', {
+        fetch: (url, options) => calls.push({url, ...options}),
+    });
+    const game = '-9223372036854775806';
+    const params = new URLSearchParams({gameSeq:game, key:'ordinary', Special:'true', targetRoleId:'314'});
+    const row = {annualScope:{key:'public', at:'07080939', view:'71'}};
+    await page.battleRequest('share', params, row);
+    assert.equal(calls[0].method, 'GET');
+    assert.equal(calls[0].url, '/share-battle?' + params);
+    vm.runInContext("annualBattleScope = {key:'public', at:'07080939'}", page);
+    await page.battleRequest('analyze', params);
+    assert.equal(calls[1].method, 'POST');
+    assert.equal(calls[1].url, '/annual/battle/analyze');
+    assert.equal(calls[1].headers['X-Annual-Action'], '1');
+    assert.deepEqual(JSON.parse(calls[1].body), {key:'public',at:'07080939',game});
+    await page.battleRequest('like', params, row);
+    assert.deepEqual(JSON.parse(calls[2].body), {...row.annualScope,game});
+    assert.throws(()=>page.battleRequest('share', params, {}));
+    assert.equal(calls.length, 3);
 });

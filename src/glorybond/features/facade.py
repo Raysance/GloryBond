@@ -1518,6 +1518,7 @@ def btldetail_process(
     from_web=False,
     individual_show=False,
     strict_filter=True,
+    archive_only=False,
 ):
     return _battle_detail_business.btldetail_process(
         gameSvrId,
@@ -1530,6 +1531,7 @@ def btldetail_process(
         from_web=from_web,
         individual_show=individual_show,
         strict_filter=strict_filter,
+        archive_only=archive_only,
     )
 from glorybond.features.game import hero_profiles as _hero_profiles_business
 
@@ -1708,6 +1710,7 @@ def battle_power_process(
     save_power_history=True,
     gen_image=True,
     with_ai_analysis=False,
+    archive_only=False,
 ):
     return _battle_power_business.battle_power_process(
         gameSvrId,
@@ -1721,6 +1724,7 @@ def battle_power_process(
         save_power_history=save_power_history,
         gen_image=gen_image,
         with_ai_analysis=with_ai_analysis,
+        archive_only=archive_only,
     )
 
 

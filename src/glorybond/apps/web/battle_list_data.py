@@ -1,5 +1,6 @@
 """Compact list-page payloads without downloading native client match protocols."""
 import json
+from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 
@@ -59,3 +60,37 @@ def load_battle_list(local_path):
     path = RUNTIME.file_transfer_dir / 'temp_files' / filename
     stat = path.stat()
     return _read_compact(str(path), stat.st_mtime_ns, stat.st_size)
+
+
+def annual_battle_list(rows, role, role_id, published, timezone):
+    """Project the authenticated archive into the regular single-player list protocol."""
+    games = []
+    player = {}
+    icons = {r['hero_name']: r['hero_icon'] for r in rows if r.get('hero_icon')}
+    for row in rows:
+        duration = row['duration']
+        start = datetime.fromtimestamp(row['ended'] - duration, timezone)
+        if published.get(start.strftime('%m.%d %H:%M')) != duration:
+            continue
+        won = row['won']
+        if won is None:
+            continue
+        if not player and row.get('role_name'):
+            player = row
+        mvp = bool(row.get('mvp'))
+        games.append({
+            'gameSeq': str(row['game_seq']), 'dtEventTime': row['ended'], 'usedTime': duration,
+            'mapName': row['mode'], 'gametype': row.get('game_type'), 'gameresult': 1 if won else 2,
+            'DetailAvailable': row.get('available', True),
+            'heroId': row.get('hero_id'), 'heroIcon': row.get('hero_icon') or icons.get(row['hero_name']), 'heroName': row['hero_name'],
+            'killcnt': row['kill_count'], 'deadcnt': row['death_count'], 'assistcnt': row['assist_count'],
+            'gradeGame': float(row['game_grade']) if row['game_grade'] is not None else None,
+            'mvpcnt': int(mvp and won), 'losemvp': int(mvp and not won),
+            'annualScope': {'key': role.public_key, 'at': start.strftime('%m%d%H%M'), 'view': str(role_id)},
+        })
+    if not games:
+        raise LookupError('No published records for this player')
+    profile = {'roleId': str(role_id), 'roleName': player.get('role_name'),
+               'roleIcon': player.get('avatar'), 'roleJobName': f'{start.year} 年度战绩'}
+    return {'profile': {'targetRoleId': str(role_id), 'roleList': [profile]},
+            'btlist': {'list': games}}

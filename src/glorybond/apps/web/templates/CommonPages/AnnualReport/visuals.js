@@ -147,21 +147,18 @@ function lanes(){
    ctx.save();ctx.globalAlpha*=z;ctx.translate(0,14*(1-z))
    haze(i===1?106:138,108,i===1?199:265,145,'#fff9e9ee')
    brush(b.name,28,112,58,ink,-.08)
-   txt(b.n+' 局  ·  '+pct(b.n,D.summary.n),35,172,20,ink,690,'left')
+   statLine(171,[...metricParts(b.n,'局',28),[pct(b.n,D.summary.n),16,muted,560]],{x:35,align:'left'})
    ctx.globalAlpha*=smooth((p-.81)/.18)
    tabs(D.sections[2].rows.map(row=>row.name),488,i)
    if(b.n){
-    statrow(['胜率','场均评分','MVP'],[pct(b.w,b.n),grade(b.score),b.mvp+' 次'],548)
+    statrow(['胜率','场均评分','MVP'],[pct(b.w,b.n),grade(b.score),metricParts(b.mvp,'次')],548)
     const f=b.favorites,most=f[0]
-    const note=b.name==='游走'&&b.mates ? '这 '+b.n+' 局里，'+b.mates+' 局和群友同队。'
-     :f.length===2?f[0].name+'和'+f[1].name+'各 '+most.n+' 局，并列第一。'
-     :f.length>2?f.length+' 位英雄各 '+most.n+' 局，并列第一。'
-     :'最常选'+most.name+'，打了 '+most.n+' 局。'
-    txt(note,200,615,15,teal,600,'center','Year',350)
-    if(b.common?.mode){
-     txt(modeLabel(b.common)+'   ›',200,643,13,royal,585)
-     stop('laneMatches',200,639,241,33,'查看分路对局',['matchScope',{lane:b.name}])
+    if(b.name==='游走'&&b.mates)statLine(605,['和群友同队',...metricParts(b.mates,'局',18,ink,7)])
+    else{
+      const heroes=f.length>2?f.length+' 位英雄':f.map(h=>h.name).join('、')
+      statLine(605,[f.length>1?'并列最多':'最常选',[heroes,16,ink,670,7,163],f.length>1?'各':null,...metricParts(most.n,'局',18,ink,5)])
     }
+    modeLink('laneMatches',b.common,{lane:b.name},639,241,40)
    }else txt('今年还没打过这个位置。',200,578,16,muted,560)
    ctx.restore()
  },1)

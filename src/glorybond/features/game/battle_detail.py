@@ -99,6 +99,7 @@ def btldetail_process(
     from_web=False,
     individual_show=False,
     strict_filter=True,
+    archive_only=False,
 ):
     from glorybond.rendering import gen_battle_res
     from glorybond.storage.files import battle_exhibit_image_path, web_history_json_path, writerl
@@ -106,7 +107,7 @@ def btldetail_process(
 
     result = _zfunc_attr("fetch_battle")(gameseq, roleid)
     if not result:
-        if str(gameseq).startswith("-"):
+        if archive_only or str(gameseq).startswith("-"):
             return None, None, None
         result = _zfunc_attr("wzry_get_official")(
             reqtype="btldetail",

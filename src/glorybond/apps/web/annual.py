@@ -10,12 +10,19 @@ import secrets
 import time
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from redis.exceptions import RedisError
 
-from glorybond.apps.web.database import battle_at
+from glorybond.apps.web.battle_actions import battle_action
+from glorybond.apps.web.battle_list_data import annual_battle_list
+from glorybond.apps.web.database import (
+    annual_participant,
+    annual_player_games,
+    battle_at,
+)
 from glorybond.apps.web.runtime_config import load_shared_config
 from glorybond.config.players import load_players
 from glorybond.features.game import annual_dialog, annual_questions
@@ -32,6 +39,12 @@ HEADERS = {
     "X-Frame-Options": "DENY",
     "Cross-Origin-Resource-Policy": "same-origin",
     "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+}
+
+BEIJING = dt.timezone(dt.timedelta(hours=8))
+FRAME_HEADERS = {
+    **{k: v for k, v in HEADERS.items() if k != "X-Frame-Options"},
+    "Content-Security-Policy": "frame-ancestors 'self' file:",
 }
 
 
@@ -208,17 +221,16 @@ def router(
             raise unavailable(404) from None
         return await render(request, *args)
 
-    @routes.get("/annual/battle")
-    def annual_battle(request: Request, key: str, at: str):
-        """The original battle page reads its usual JSON directly from /battle-data."""
-        if not re.fullmatch(r"[0-9]{8}", at):
-            raise unavailable(404)
+    def match(key, at):
+        """An annual link can only start at a game printed in that public report."""
         try:
+            if not re.fullmatch(r"[0-9]{8}", at):
+                raise ValueError
             release, players, _, validate = load()
             role = release.public_role(players, key)
             person = players[role.player_key]
             stamp = dt.datetime.strptime(f"{reports.YEAR}{at}", "%Y%m%d%H%M").replace(
-                tzinfo=dt.timezone(dt.timedelta(hours=8))
+                tzinfo=BEIJING
             )
             duration = release.battle_duration(role, stamp.strftime("%m.%d %H:%M"))
             seq = battle_at(
@@ -229,23 +241,140 @@ def router(
                 duration,
             )
             validate()
+            return release, players, role, seq, validate
         except (OSError, ValueError, KeyError, TypeError, IndexError):
             raise unavailable(404) from None
+
+    def participant(seq, view):
+        if (
+            seq is None
+            or not re.fullmatch(r"[1-9][0-9]{0,18}", view)
+            or int(view) >= 2**63
+        ):
+            raise unavailable(404)
+        selected = annual_participant(battle_dsn, seq, int(view))
+        if not selected:
+            raise unavailable(404)
+        return selected
+
+    @routes.get("/annual/battle")
+    def annual_battle(
+        request: Request, key: str, at: str, view: str = "", game: str = ""
+    ):
+        """The original battle page reads its usual JSON directly from /battle-data."""
+        _, players, role, seq, validate = match(key, at)
+        target = players[role.player_key]["role_id"]
+        scope = {"key": key, "at": at}
+        if view or game:
+            if not view or str(seq) != game:
+                raise unavailable(404)
+            target = participant(seq, view)["role_id"]
+            scope["view"] = str(target)
+        validate()
         return templates.TemplateResponse(
             request=request,
             name="CommonPages/BattleDetail.html",
             context={
-                "filename": f"/battle-data/{seq}?roleid={person['role_id']}"
+                "filename": f"/battle-data/{seq}?roleid={target}"
                 if seq is not None
                 else "",
+                "gameSeq": str(seq) if seq is not None else "",
+                "targetRoleId": str(target),
                 "annual_frame": True,
+                "annual_scope": scope,
                 "key": "",
             },
-            headers={
-                **{k: v for k, v in HEADERS.items() if k != "X-Frame-Options"},
-                "Content-Security-Policy": "frame-ancestors 'self' file:",
-            },
+            headers=FRAME_HEADERS,
         )
+
+    @routes.get("/annual/player")
+    def annual_player(
+        request: Request, key: str, at: str, player: str, data: bool = False
+    ):
+        release, players, role, seq, validate = match(key, at)
+        selected = participant(seq, player)
+        if not data:
+            validate()
+            query = urlencode({"key": key, "at": at, "player": player, "data": 1})
+            return templates.TemplateResponse(
+                request=request,
+                name="CommonPages/SingleBattleList.html",
+                context={
+                    "key": "",
+                    "filename": "",
+                    "annual_frame": True,
+                    "data_url": "/annual/player?" + query,
+                },
+                headers=FRAME_HEADERS,
+            )
+
+        # A published participant has their own full year. For other players the original
+        # report remains the bound, so opening a player cannot walk the entire archive.
+        for name, person in players.items():
+            if (person["user_id"], person["role_id"]) == (
+                selected["user_id"],
+                selected["role_id"],
+            ):
+                try:
+                    role = release.public_role(players, name)
+                except PermissionError:
+                    pass
+                break
+        begin = dt.datetime(reports.YEAR, 1, 1, tzinfo=BEIJING)
+        rows = annual_player_games(
+            battle_dsn,
+            players[role.player_key],
+            selected,
+            int(begin.timestamp()),
+            int(begin.replace(year=reports.YEAR + 1).timestamp()),
+        )
+        try:
+            payload = annual_battle_list(
+                rows, role, selected["role_id"], release.battle_times(role), BEIJING
+            )
+            validate()
+        except (OSError, LookupError, ValueError):
+            raise unavailable(404) from None
+        return JSONResponse(payload, headers=HEADERS)
+
+    @routes.post("/annual/battle/{operation}")
+    def annual_action(request: Request, operation: str, body: dict):
+        origin = "https://" + request.headers["host"]
+        if (
+            operation not in {"share", "analyze", "like"}
+            or request.headers.get("origin") != origin
+            or request.headers.get("sec-fetch-site", "same-origin") != "same-origin"
+            or request.headers.get("x-annual-action") != "1"
+            or set(body) - {"key", "at", "game", "view"}
+            or not all(isinstance(v, str) for v in body.values())
+        ):
+            raise unavailable(403)
+        _, players, role, seq, validate = match(body.get("key", ""), body.get("at", ""))
+        if seq is None or str(seq) != body.get("game"):
+            raise unavailable(404)
+        target = body.get("view", str(players[role.player_key]["role_id"]))
+        row = participant(seq, target)
+        if operation == "analyze" and not row["has_power"]:
+            return JSONResponse(
+                {"message": "这局还没有底蕴记录"}, status_code=409, headers=HEADERS
+            )
+        # Only the persisted server identifiers are used. No generic Web key or private
+        # delivery option is exposed, and workers must not fall back to a live lookup.
+        source = row["params"] or {}
+        params = {k: source.get(k, "") for k in ("gameSvrId", "relaySvrId", "pvptype")}
+        params.update(gameseq=str(seq), roleid=target, archive_only=True)
+        validate()
+        try:
+            if operation != "like" and not store.set(
+                reports.PREFIX + f"action:{operation}:{seq}", "1", nx=True, ex=10
+            ):
+                return JSONResponse(
+                    {"message": "这局刚刚已提交"}, status_code=429, headers=HEADERS
+                )
+            result = battle_action(store, operation, params)
+        except RedisError:
+            raise unavailable(503) from None
+        return JSONResponse(result, headers=HEADERS)
 
     @routes.get("/annual/content")
     async def content(request: Request):

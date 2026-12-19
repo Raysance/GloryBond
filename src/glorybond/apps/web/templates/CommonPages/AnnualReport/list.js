@@ -69,7 +69,7 @@ function listMates(){
  $('mateList').scrollTop=0
  $('teamNote').textContent=mateOrder==='theirs'?'只统计同队时搭档拿到的 MVP，含败方。':
    mateOrder==='rate'?'按同队胜率排序，至少一起打过 '+minimumShared+' 局。':
-   mateOrder==='power'?'按对手平均底蕴排序，至少有 '+minimumShared+' 局有效记录。':'点名字看同队战绩。'
+   mateOrder==='power'?'按对手平均底蕴排序，至少有 '+minimumShared+' 局有效记录。':''
  for(const opt of $('mateTab').children){
    opt.hidden=!rows.some(p=>eligible(p,opt.dataset.by))
    opt.setAttribute('aria-pressed',String(opt.dataset.by===mateOrder))

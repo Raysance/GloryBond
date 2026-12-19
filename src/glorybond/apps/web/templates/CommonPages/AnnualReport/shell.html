@@ -25,8 +25,9 @@ nav{top:max(4px,env(safe-area-inset-top),var(--top))}footer{bottom:max(4px,env(s
 <main id="world" data-intro aria-label="@@GAME@@的王者荣耀年报">
 <canvas id="surface" aria-hidden="true"></canvas><div id="hitbox"></div>
 <nav><div id="player"><img alt="" id="gameAvatar" hidden><span id="monogram" hidden></span><bdi>@@GAME@@</bdi></div>
+<span id="headphoneHint"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 15v-3a9 9 0 0 1 18 0v3"/><rect x="3" y="12" width="5" height="9" rx="2"/><rect x="16" y="12" width="5" height="9" rx="2"/></svg>戴上耳机体验更佳</span>
 <button id="rounds" hidden>对局明细</button><button id="ask"><span>问 AI</span></button>
-<button id="sound" aria-label="开启声音" aria-pressed="false"></button></nav>
+<button id="sound" aria-label="开启声音" aria-pressed="false"><span aria-hidden="true">开启声音</span></button></nav>
 <footer><button id="prev" aria-label="上一页">上一页</button><button id="progress" aria-label="选择章节"></button>
 <button id="next"><span>下一页</span></button></footer>
 <div class="sr" id="read" aria-live="polite"></div></main>
@@ -38,7 +39,7 @@ nav{top:max(4px,env(safe-area-inset-top),var(--top))}footer{bottom:max(4px,env(s
 <header><span id="asktitle">问 AI</span><button aria-label="关闭" autofocus>×</button></header>
 <div id="bodytext" role="log" aria-label="对话" aria-live="polite" aria-relevant="additions"></div>
 <div id="chips"></div><div id="ideas" hidden></div>
-<form id="inquiry"><input type="text" id="question" maxlength="160" placeholder="想问点什么？" autocomplete="off" enterkeyhint="send" aria-label="输入问题" required><button id="send">发送</button></form>
+<form id="inquiry"><input type="text" id="question" maxlength="160" placeholder="可问战绩、底蕴、队友等" autocomplete="off" enterkeyhint="send" aria-label="输入问题" required><button id="send">发送</button></form>
 </dialog>
 <dialog id="matchList" class="matches" aria-labelledby="matchTitle">
 <header><span id="matchTitle">对局明细</span><button aria-label="关闭">×</button></header>

@@ -22,6 +22,9 @@ from glorybond.apps.web.battle_list_data import profile_only_battle_list, load_b
 from glorybond.apps.web.request_analytics import analytics_payload, build_request_event, cache_ip_geography, enrich_request_event, should_track_request, store_request_event
 from glorybond.apps.web.health_diagnostics import run_chat_runtime_diagnostic
 from glorybond.apps.web.annual import router as annual_router
+from glorybond.apps.web.battle_actions import (
+    BATTLE_LIKED_IDS_KEY, BATTLE_SHARE_QUEUE_KEY, BATTLE_ANALYZE_QUEUE_KEY, battle_action,
+)
 
 # 引入变量
 confs = load_shared_config()
@@ -52,9 +55,6 @@ analytics_tasks = set()
 manual_health_check_lock = asyncio.Lock()
 
 WEB_ARTIFACT_PREFIX = "hok:web:artifact:"
-BATTLE_LIKED_IDS_KEY = "hok:battle:liked_ids"
-BATTLE_SHARE_QUEUE_KEY = "hok:queue:battle:share"
-BATTLE_ANALYZE_QUEUE_KEY = "hok:queue:battle:analyze"
 MEMORY_PREFIX = "hok:memory:"
 
 
@@ -813,31 +813,8 @@ async def like_btldetail(request:Request,gameSeq: str,key:str = Query(None), Adm
                 "error_code": "LIKE_FAILED"
             }
         )
-    happen_time=int(time.time())
-    is_liked = bool(
-        r_liked_set.sismember(BATTLE_LIKED_IDS_KEY, gameSeq)
-    )
-    if is_liked:
-        r_liked_set.srem(BATTLE_LIKED_IDS_KEY, gameSeq)
-        success_data={
-            "success": True,
-            "message": "取消收藏成功",
-            "data": {
-                "battle_id": gameSeq,
-                "timestamp": happen_time
-            }
-        }
-    else:
-        r_liked_set.sadd(BATTLE_LIKED_IDS_KEY, gameSeq)
-        success_data={
-            "success": True,
-            "message": "收藏成功",
-            "data": {
-                "battle_id": gameSeq,
-                "timestamp": happen_time
-            }
-        }
-    return JSONResponse(success_data)
+    return JSONResponse(battle_action(r_liked_set, "like", {"gameseq": gameSeq}))
+
 @app.get("/share-battle", response_class=HTMLResponse)
 async def share_btldetail(request:Request,gameSvr: str,gameSeq: str,targetRoleId: str, relaySvr: str,battleType:str,key:str = Query(None), AdminKey: str = Cookie(None),Special: bool = False):
     final_key = key or AdminKey
@@ -862,8 +839,7 @@ async def share_btldetail(request:Request,gameSvr: str,gameSeq: str,targetRoleId
         "pvptype":battleType
     }
     try:
-        json_params = json.dumps(params)
-        result = r_share_queue.lpush(BATTLE_SHARE_QUEUE_KEY, json_params)
+        return JSONResponse(battle_action(r_share_queue, "share", params))
     except Exception as e:
         raise HTTPException(
             status_code=500,
@@ -874,16 +850,7 @@ async def share_btldetail(request:Request,gameSvr: str,gameSeq: str,targetRoleId
             }
         )
     
-    happen_time=int(time.time())
-    success_data={
-        "success": True,
-        "message": "分享成功",
-        "data": {
-            "battle_id": gameSeq,
-            "timestamp": happen_time
-        }
-    }
-    return JSONResponse(success_data)
+
 @app.get("/analyze-battle", response_class=HTMLResponse)
 async def analyze_btldetail(request:Request,gameSvr: str,gameSeq: str,targetRoleId: str, relaySvr: str,battleType:str,Special: bool,key: str = Query(None), AdminKey: str = Cookie(None)):
     final_key = key or AdminKey
@@ -902,15 +869,9 @@ async def analyze_btldetail(request:Request,gameSvr: str,gameSeq: str,targetRole
         "roleid":targetRoleId,
         "relaySvrId":relaySvr,
         "pvptype":battleType,
-        "Special":Special
-    }
-    params={
-        "game_params":game_params,
-        "Special":Special
     }
     try:
-        json_params = json.dumps(params)
-        result = r_analyze_queue.lpush(BATTLE_ANALYZE_QUEUE_KEY, json_params)
+        return JSONResponse(battle_action(r_analyze_queue, "analyze", game_params, special=Special))
     except Exception as e:
         raise HTTPException(
             status_code=500,
@@ -921,17 +882,6 @@ async def analyze_btldetail(request:Request,gameSvr: str,gameSeq: str,targetRole
             }
         )
     
-    happen_time=int(time.time())
-    success_data={
-        "success": True,
-        "message": "分析底蕴中",
-        "data": {
-            "battle_id": gameSeq,
-            "timestamp": happen_time
-        }
-    }
-    return JSONResponse(success_data)
-
 
 @app.get("/admin", response_class=JSONResponse)
 async def admin_verify(request: Request):

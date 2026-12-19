@@ -156,6 +156,10 @@ class Bundle:
         """Use only a unique start time from this signed-off report, never a client ID."""
         return self._page(role, False)[1][minute]
 
+    def battle_times(self, role):
+        """A fresh index of the exact games offered by the published report."""
+        return self._page(role, False)[1].copy()
+
     def qq_paused(self):
         # An explicit pause overrides the release flag, including during a rollout.
         return (self.root / "qq-paused").is_file()

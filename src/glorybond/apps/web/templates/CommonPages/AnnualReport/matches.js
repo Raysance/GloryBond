@@ -25,6 +25,7 @@ function makeBook(b){
      &&(!scope.hero||scope.hero===g.me.hero)&&(!scope.lane||scope.lane===g.me.lane)
      &&(!scope.mate||g.mates.has(scope.mate))
      &&(!scope.partnerHero||g.mates.get(scope.mate)===scope.partnerHero)
+     &&(!scope.streak||g.time>=scope.streak[0]&&g.time<=scope.streak[1])
      &&(scope.month==null||scope.month===Number(g.time.slice(0,2)))
      &&(scope.hour==null||scope.hour===Number(g.time.slice(6,8))))
  }
@@ -34,6 +35,30 @@ function makeBook(b){
 function roundLink(id,g,x,y,w,h=38){
  if(!g||!book.at.has(g.time))return
  stop(id,x,y,w,h,roundLabel(g)+'，查看对局详情',['match',g.time])
+}
+// Keep match links in the text flow. The tap area stays larger than the caption.
+function matchLabel(id,label,x,y,limit,dark=false){
+ const p=pressure(id),color=dark?'#e0eeff':'#28577e'
+ ctx.save()
+ ctx.translate(x,y+1.6*p)
+ ctx.font='570 15px Year, "PingFang SC", "Microsoft YaHei", sans-serif'
+ const w=min(limit-20,Math.ceil(ctx.measureText(label).width))
+ const end=w*.5-7
+ if(p>0)haze(0,2,w*.8,21,dark?'#fcdb8055':'#85c8f644')
+ txt(label,-7,0,15,color,570,'center','Year',w)
+ ctx.lineCap='round';ctx.lineJoin='round'
+ ctx.globalAlpha*=.9
+ const dx=end+10+2*p
+ stroke([[dx-2,-4],[dx+2,0],[dx-2,4]],color,1.65)
+ ctx.globalAlpha*=.45+.4*p
+ stroke([[end-w,12],[end,12]],color,1)
+ ctx.restore()
+}
+function modeLink(id,common,scope,y,w,h=40,x=200){
+ if(!common?.mode||!book.all.length)return
+ const label=modeLabel(common)
+ matchLabel(id,label,x,y,w,S.page===2)
+ stop(id,x,y,w,h,joinNotes(listScope(scope),label)+'，查看战绩列表',['matchScope',scope,common.mode])
 }
 function node(tag,cls,value){
  const n=document.createElement(tag)
@@ -50,6 +75,7 @@ function roundImage(name){
 }
 const kdText=p=>[p.kills,p.deaths,p.assists].map(n=>n??'—').join(' / ')
 function listScope(scope){
+ if(scope.streak)return '最长连胜'
  const a=scope.month?scope.month+' 月':scope.hour!=null?scope.hour+' 点':''
  return joinNotes(a,scope.lane,scope.hero,scope.mate&&'和'+scope.mate+'同队',scope.partnerHero)
 }
@@ -59,15 +85,15 @@ function matchRow(g){
  const side=node('span','rowInfo'),numbers=node('span','rowScore')
  side.append(node('b','',g.mode||'正式 5v5'),node('small','',g.time))
  numbers.append(node('b','',kdText(g.me)),node('small','',joinNotes(g.me.mvp?'MVP':g.me.lane,elapsedLabel(g))))
- el.append(roundImage(g.me.hero),side,numbers,node('b',g.won?'won':'lost',g.won?'胜':'负'),node('span','go','›'))
+ el.append(roundImage(g.me.hero),side,numbers,node('b',g.won?'won':'lost',g.won?'胜':'负'),node('span','go'))
  el.setAttribute('aria-label',joinNotes(roundLabel(g),g.me.hero,g.won?'胜利':'失败',kdText(g.me),'查看对局详情'))
  return el
 }
-function openRounds(scope={}){
+function openRounds(scope={},initialMode=null){
  if(waiting()||S.feedback||!book.all.length)return
  const games=book.select(scope).reverse()
  if(!games.length)return
- if(games.length===1)return openBattle(games[0])
+ // A count always opens the list, even for one game. Only a specific round opens its detail.
  const box=$('matchList'),list=$('matchResults'),modes=$('matchModes')
  const totals=new Map()
  for(const g of games)totals.set(g.mode,(totals.get(g.mode)||0)+1)
@@ -78,7 +104,13 @@ function openRounds(scope={}){
    $('matchTitle').textContent=label||'全年对局'
    for(const [i,el] of Array.from(modes.children).entries())el.setAttribute('aria-pressed',String(tabs[i][0]===mode))
    const wins=batch.filter(g=>g.won).length
-   list.replaceChildren(node('div','matchTotals',batch.length+' 局   ·   '+wins+' 胜 '+(batch.length-wins)+' 负   ·   胜率 '+ratio(wins,batch.length)))
+   const summary=node('div','matchTotals')
+   for(const [val,label] of [[batch.length,'局'],[wins,'胜'],[batch.length-wins,'负'],[ratio(wins,batch.length),'胜率']]){
+    const stat=node('span')
+    stat.append(node('b','',String(val)),' '+label)
+    summary.append(stat)
+   }
+   list.replaceChildren(summary)
    let n=0
    const more=makeButton('查看更多',append)
    more.className='matchMore'
@@ -93,7 +125,8 @@ function openRounds(scope={}){
  }
  modes.replaceChildren(...tabs.map(([mode,count])=>makeButton((mode==null?'全部':mode||'未标明')+' '+count,()=>show(mode))))
  modes.hidden=totals.size<2
- show(null);box.showModal();modes.scrollLeft=0
+ show(totals.has(initialMode)?initialMode:null)
+ box.showModal();modes.scrollLeft=0
 }
 function openBattle(game){
  if(waiting()||S.feedback||!game)return
@@ -117,11 +150,6 @@ function openBattle(game){
  function receive(event){
    if(event.source!==frame.contentWindow||event.origin!==url.origin||!dialog.open)return
    if(event.data==='battle:close'){strike('cancel');dialog.close()}
-   if(event.data!=='battle:ask')return
-   strike('click')
-   if(!online)return location.assign(sharing.url+'#round.'+url.searchParams.get('at'))
-   if($('askbox').open)return dialog.close()
-   openInquiry({match:g.time})
  }
  window.addEventListener('message',receive)
  dialog.onclose=()=>{window.removeEventListener('message',receive);frame.remove()}

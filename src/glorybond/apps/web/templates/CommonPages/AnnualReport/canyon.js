@@ -244,43 +244,57 @@ function glValley(){
 const smooth=x=>{x=C(x,0,1);return x*x*(3-2*x)}
 // Time, look in X/Y/Z, heading, distance, elevation and bank, in the scene's
 // own coordinate system. +Z is down the map. Blue starts in the southwest.
-const coverTime=.46,routeSeconds=[6.5,5,7.5,7.5,9.5],orbitSeconds=6
+const coverTime=.46,routeSeconds=[6.5,5,7.5,7.5,9.5],orbitSeconds=30
 const flightStart=[0,-4,1,-3,.02,222,1.09,0]
 const dive=[.121,-33,2,29,-.39,113,1.15,-.028]
 const gate=[.245,-64.3,2.4,64.3,-.69,61,1.02,-.018]
+// After reaching farm, follow the river to mid and come back through the
+// friendly red jungle. Neighbouring keys keep velocity continuous at the seam.
+const farm=[69.4,1.75,72.25,-1.77,35.5,.87,0]
+const leaveFarm=[61.5,1.9,63,-1.68,37,.89,.006]
+const joinFarm=[58,1.85,78.5,-1.58,37,.9,-.007]
+const patrol=[
+ [-1.8,...joinFarm],[0,...farm],[1.8,...leaveFarm],
+ [5.5,42,2.2,45,-1.28,39,.93,.009],
+ [9.5,21,2.1,26,-.94,39,.93,.004],
+ [13,2,1.85,3,-.7,37,.88,-.003],
+ [14.5,-7,1.85,8,-.68,37,.88,-.004],
+ [17.5,-5,2.1,31,-.93,39,.94,-.007],
+ [20.5,3,2,52,-1.17,39,.94,-.005],
+ [24,25,2,71,-1.42,39,.93,-.003],
+ [orbitSeconds-1.8,...joinFarm],[orbitSeconds,...farm],[orbitSeconds+1.8,...leaveFarm]
+]
 const railKeys=[
  [flightStart,dive,gate,
   [.34,-60,2,60,-.8,59,.94,-.017],
   [.54,-38,2.3,38,-.79,51,.90,.013],
-  [.73,-16,2.6,16,-.66,43,.81,.027],
-  [.86,-6,2.4,7,-.28,39,.876,.011],
-  [1,-.35,1.6,2.25,.276,35,.882,0]],
- // Roam crosses mid, passes the pit on the friendly bank and joins the farm wave.
+  [.73,-16,2.6,16,-.66,47,.89,.027],
+  [.86,-6,2.4,7,-.28,45,.941,.011],
+  [1,-.35,1.6,2.25,.276,43,.967,0]],
+ // Spawn to farm first. Continue straight into the patrol without a stop.
  [flightStart,
   [.11,-40,1.7,40,-.38,96,1.04,-.024],
   [.207,-64,2.4,64,-.71,52,.816,-.022],
-  [.31,-48,2.3,48,-.78,43,.693,-.012],
-  [.435,-23,2.2,24,-.68,38,.662,.019],
-  [.514,-9,2.1,12,-.27,38,.655,.025],
-  [.6,7,2.4,17,-.34,39,.67,.014],
-  [.724,27,2.2,40,-.85,40,.72,-.018],
-  [.835,44,2.15,62,-1.3,39,.807,-.019],
-  [.928,60,1.9,73.5,-1.55,37,.852,-.012],
-  [1,69.4,1.75,72.25,-1.77,35.5,.87,0]],
+  [.32,-49,2.3,74,-1.12,46,.796,-.014],
+  [.49,-18,2.2,77.7,-1.43,43,.787,-.006],
+  [.66,15,2.15,78.2,-1.54,41,.81,.01],
+  [.82,44,2,78.6,-1.55,39,.858,.006],
+  [.91,60,1.9,73.8125,-1.6,37,.89,-.006],
+  [1,...farm],[1+1.8/routeSeconds[1],...leaveFarm]],
  [flightStart,dive,gate,
   [.33,-74,2.4,53,-.4,60,1.07,.026],
   [.45,-77.2,2.8,29,-.08,58,1.06,.013],
   [.62,-78,3,-9,.025,54,.98,-.007],
-  [.78,-78.3,2.8,-48,-.09,46,.89,-.026],
-  [.9,-76,2,-65.7,-.20,39,.889,-.018],
-  [1,-70.9,1.65,-69.9,.318,35,.895,0]],
+  [.78,-78.3,2.8,-48,-.09,49,.95,-.026],
+  [.9,-76,2,-65.7,-.20,45,.956,-.018],
+  [1,-70.9,1.65,-69.9,.318,43,.976,0]],
  [flightStart,dive,gate,
   [.33,-53,2.4,74,-1.12,60,1.07,-.026],
   [.45,-29,2.8,77.2,-1.48,58,1.06,-.013],
   [.62,9,3,78,-1.59,54,.98,.007],
-  [.78,48,2.8,78.3,-1.48,46,.89,.026],
-  [.9,65.7,2,76,-1.37,39,.889,.018],
-  [1,69.9,1.65,70.9,-1.89,35,.895,0]],
+  [.78,48,2.8,78.3,-1.48,49,.95,.026],
+  [.9,65.7,2,76,-1.37,45,.956,.018],
+  [1,69.9,1.65,70.9,-1.89,43,.976,0]],
  [flightStart,dive,gate,
   [.34,-36,2.2,59,-1,65,1,-.024],
   [.47,4,2,52,-.8,52,.94,.035],
@@ -310,12 +324,7 @@ function railPose(rows,u){
  return result
 }
 function routePose(i,seconds=0){
- const pose=railKeys[i].at(-1).slice(1)
- if(i!==1)return pose
- // Stay on the wave. One gentle arc spans three complete combat cycles.
- const a=TAU*seconds/orbitSeconds,u=.5-.5*cos(a)
- const delta=[.55,0,-.48,.32,1.25,.02,-.006*sin(a)]
- return pose.map((v,j)=>v+delta[j]*u)
+ return i===1?railPose(patrol,seconds%orbitSeconds):railKeys[i].at(-1).slice(1)
 }
 function flight(p,i,theta,t,from=i,blend=1,roamTime=0,source=null){
  const x=C((p-coverTime)/(1-coverTime),0,1),u=smooth(blend),hop=sin(PI*u)

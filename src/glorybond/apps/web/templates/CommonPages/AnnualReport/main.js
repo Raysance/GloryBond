@@ -54,12 +54,14 @@ function canEnter(page){
 let picks=defaults(),elapsed=0,drawing=false,last=0,scale=1,ox=0,oy=0,dpr=1,maskCount=0,touch=null,hitKey='',selection={},frame=0
 function setSize(){
  let w=world.clientWidth,h=world.clientHeight
-
  scale=min(w/400,h/709);dpr=min(devicePixelRatio||1,2.65,sqrt(2450000/w/h))
+ for(const prop of ['--top','--bottom'])world.style.setProperty(prop,max(3,(h*.5-350*scale)*.5+scale*22-20)+'px')
+ // Keep the bottom link and its tap area above the progress bar, including safe-area insets.
+ const footerTop=world.querySelector('footer').offsetTop
+ if(footerTop>h*.5)scale=min(scale,(footerTop-h*.5-2)/310)
  ox=w*.5-200*scale;oy=h*.5-350*scale
  surface.width=round(w*dpr);surface.height=round(h*dpr)
  world.style.setProperty('--span',max(308,420*scale)+'px')
- for(let prop of ['--top','--bottom'])world.style.setProperty(prop,max(3,oy*.5+scale*22-20)+'px')
  hitKey=''
  if(drawing)paint()
 }
@@ -91,19 +93,17 @@ function sync(){
 function makeButton(title,fn){
  const el=document.createElement('button');el.type='button';el.textContent=title;el.onclick=fn;return el
 }
-let pointerClick=null
+const consumeCanvasClick=guardCanvasClicks(document)
 function updateHits(){
  let key=S.page+':'+hits.map(v=>v.id+v.title).join()
  if(hitKey===key)return
  hitKey=key
  $('hitbox').replaceChildren(...hits.map(h=>{
-   const el=makeButton('',e=>{
-     // Some WebViews deliver just a click. Ignore only the companion click of a handled gesture.
-     if(e.detail&&pointerClick?.el===el&&performance.now()-pointerClick.at<500){
-       pointerClick=null
-       return
-     }
-     if(!idle()&&el.isConnected)activate(h)
+   const el=makeButton('',()=>{
+     // Click-only WebViews and keyboard users need the current selection,
+     // even when a reused button still has the same caption.
+     const current=hits.find(item=>item.id===h.id)
+     if(current&&!idle()&&el.isConnected)activate(current)
    })
    el.id='action-'+h.id;el.setAttribute('aria-label',h.title)
    Object.assign(el.style,{left:ox+scale*h.x+'px',top:oy+scale*h.y+'px',width:scale*h.w+'px',height:scale*h.h+'px'})
@@ -176,7 +176,7 @@ function announce(){
   11:()=>{const a=b[10],g=a.games[i];return roundLabel(g)+'，'+(g.won?'胜。':'负。')+[D.gameName,...a.names].map((name,j)=>name+'选'+g.picks[j].name+(g.picks[j].mvp?'，MVP':'')).join('。')}
  }
  const prompts={1:'今年第一局，你选了谁？',11:'这一局，谁拿了 MVP？'}
- const extra=S.just&&S.page===1?'开年第一局用的是'+b[0].first.name+'。':S.page===6&&questions[6]?questions[6].detail+'。':''
+ const extra=S.page===6&&questions[6]?questions[6].detail+'。':''
  const quiz=currentQuestion()
  const hint=S.feedback?verdictText(quiz):waiting()?quiz.title||prompts[S.page]||info[S.page]():extra+info[S.page]()
  const game=waiting()?(quiz.game||(S.page===1?b[0].first:S.page===11&&!quiz.kind?b[10].games.at(-1):null)):null
@@ -266,11 +266,7 @@ function action(v){
  if(Array.isArray(v)){
    const [op,i]=v
    if(op==='match')return openBattle(i)
-   if(op==='matchScope')return openRounds(i)
-   if(op==='friend'){
-     if(i===S.pick)return action('companions')
-     return action(['pick',i])
-   }
+   if(op==='matchScope')return openRounds(i,v[2])
    if(op==='bookData'){
      const b=D.sections[3].rows[S.pick]
      if(book.all.length)return i?openBattle(b.latest.time):openRounds({mate:b.name,hero:b.pair.hero,partnerHero:b.pair.other})
@@ -428,11 +424,10 @@ world.addEventListener('touchstart',e=>{
 world.addEventListener('pointerdown',e=>{
  if(!e.isPrimary){dropTouch();return}
  if(!drawing||idle()||e.button!==0||e.target.closest('nav,footer'))return
- pointerClick=null
  const p=logical(e),r=Math.hypot(p.x-200,p.y-357),h=locate(p)
  const ready=!waiting()&&!S.feedback&&(!S.cross||S.progress>=.889)
  let mode=ready&&S.page===2&&r<=181&&r>=79?'clock':ready&&S.page===7&&!S.revealed[S.pick]&&p.x>39&&p.x<361&&p.y>143&&p.y<566&&!h?'scratch':'free'
- touch={...p,last:p,turn:S.turn,mode,h,id:e.pointerId,far:0,page:S.page,el:e.target.closest('button')}
+ touch={...p,last:p,turn:S.turn,mode,h,id:e.pointerId,far:0,page:S.page}
  if(e.isTrusted)world.setPointerCapture?.(e.pointerId)
  if(h&&mode==='free'){held=h.id;paint()}
  if(mode==='clock')clockPick(p)
@@ -459,7 +454,7 @@ world.addEventListener('pointermove',e=>{
 })
 world.addEventListener('pointerup',e=>{
  let g=touch;if(!g||g.id!==e.pointerId)return
- if(g.el)pointerClick={el:g.el,at:performance.now()}
+ consumeCanvasClick()
  touch=null;held='';S.drag=0;if(g.mode!=='free'||g.page!==S.page||idle())return
  const p=logical(e),dx=p.x-g.x,dy=p.y-g.y
  const same=g.h&&locate(p)?.id===g.h.id
@@ -496,7 +491,6 @@ document.addEventListener('keydown',e=>{
 })
 for(const dialog of document.querySelectorAll('dialog')){
  dialog.querySelector('header button').onclick=()=>dialog.close()
- dialog.addEventListener('close',()=>{pointerClick=null})
  dialog.addEventListener('click',e=>{if(e.target===dialog&&e.target.getBoundingClientRect){let b=dialog.getBoundingClientRect();if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)dialog.close()}})
 }
 order.slice(0,-1).forEach((p,i)=>{
@@ -555,7 +549,7 @@ async function start(){
  setSize()
  // Draw a usable cover before decoding the map. Never interpose a loading screen.
  drawing=true;enter(0,1,false)
- for(const key of 'navChat navNote navArrow box boxClose boxCloudR boxCloudL boxLight boxLine wave waveLight chapter tabGlow blue2 amber'.split(' ')){
+ for(const key of 'navChat navNote navMenu navArrow box boxClose boxCloudR boxCloudL boxLight boxLine wave waveLight chapter tabGlow blue2 amber2 amber'.split(' ')){
    if(files[key])document.documentElement.style.setProperty('--'+key,'url("'+files[key]+'")')
  }
  const refresh=()=>{if(S.page===0&&!prepared)paint()}
