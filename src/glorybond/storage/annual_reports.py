@@ -11,6 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 
 YEAR = 2026
+WEB_PATH = f"/{YEAR}-report"
 LIFETIME = 86400
 PREFIX = "hok:annual:2026:"
 DIGEST = r"[0-9a-f]{64}"
@@ -37,7 +38,7 @@ def share_url(origin, key):
         key
     ):
         raise ValueError("Invalid annual report URL")
-    return f"{origin}/{YEAR}-report?key={key}"
+    return f"{origin}{WEB_PATH}/?key={key}"
 
 
 def role_id(person):

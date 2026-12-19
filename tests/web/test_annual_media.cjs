@@ -405,7 +405,7 @@ test('Guessing uses unique personal answers and scores a visit once', () => {
     assert.ok(!thin[2] && !thin[5] && !thin[12]);
 });
 
-test('Hero results compare rates and a streak compares lanes or consecutive picks', () => {
+test('Hero results compare rates and a streak only compares known lanes', () => {
     const page = script('quiz.js', {});
     const rows = [
         {name:'青',n:50,w:37,mvp:10}, {name:'蓝',n:35,w:20,mvp:9},
@@ -423,7 +423,8 @@ test('Hero results compare rates and a streak compares lanes or consecutive pick
     assert.equal(q[6].options[q[6].correct].name, '一样多');
     assert.equal(page.streakQuestion(run.slice(0,5)).options[page.streakQuestion(run.slice(0,5)).correct].name, '游走更多');
     const same = run.map(r=>({...r,lane:'中路'}));
-    assert.equal(page.streakQuestion(same).correct, 1);
+    assert.equal(page.streakQuestion(same), undefined);
+    assert.equal(page.streakQuestion([...run,{name:'绿'}]), undefined);
     assert.equal(page.streakQuestion(same.slice(0,3)), undefined);
     page.S = {guesses:{6:0},feedback:{key:6}};
     assert.match(page.verdictText(q[6]), /答错了.*正确答案是一样多/);
@@ -433,6 +434,41 @@ test('Hero results compare rates and a streak compares lanes or consecutive pick
     assert.equal(page.reportQuestions(report)[3], undefined);
     rows[2].n = 9;
     assert.equal(page.reportQuestions(report)[7], undefined);
+});
+
+test('Average rating precedes hero stats and the in-place recap follows chapter order', () => {
+    const page = script('quiz.js', {});
+    const rows = [
+        {name:'甲',n:50,w:37,score:8.199}, {name:'乙',n:35,w:20,score:9.348},
+        {name:'丙',n:8,w:5,score:8.81}, {name:'丁',n:1,w:1,score:14},
+    ];
+    const chapters = [1,3,6];
+    const report = {personal:chapters, shared:[],summary:{n:94}, sections:[
+        {first:{name:'丙',choices:['甲','乙','丙']}},{rows},{},{rows:[]},{},{},
+        {run:rows.map(r=>({...r,lane:'中路'}))},{rows:[]},{},{choice:[]},{games:[]},
+    ]};
+    const pool = page.reportQuestions(report);
+    const sequence = page.chapterQuestions(pool, chapters);
+    assert.deepEqual(Array.from(sequence[3]), ['heroScore']);
+    assert.equal(sequence[6].length, 0);
+    assert.equal(pool.heroScore.correct, 1);
+    assert.match(pool.heroScore.detail, /场均评分 9\.35$/);
+    const state = {mode:'quiz',answers:{}};
+    page.markAnswer(state,pool,2,1);
+    assert.equal(page.quizAnswers(state,pool,chapters,sequence).length,0);
+    page.markAnswer(state,pool,0,'heroScore');
+    const answers = page.quizAnswers(state,pool,chapters,sequence);
+    assert.deepEqual(Array.from(answers,x=>[x.answer,x.right]),[['丙',true],['乙',false]]);
+    assert.match(answers[1].title,/谁的场均评分最高/);
+    assert.equal(page.quizAnswers({...state,mode:'direct'},pool,chapters,sequence).length,0);
+    rows[2].n = 12;
+    assert.deepEqual(Array.from(page.chapterQuestions(page.reportQuestions(report), chapters)[3]), ['heroScore',3]);
+    rows[2].score = 9.349;
+    assert.equal(page.reportQuestions(report).heroScore, undefined, 'visible tie');
+    rows[2].score = null;
+    assert.equal(page.reportQuestions(report).heroScore, undefined, 'missing rating');
+    rows[2].score = 8.81;
+    assert.equal(page.reportQuestions({...report,personal:[1,6]}).heroScore, undefined);
 });
 
 test('A curved horizontal swipe, a jittery button tap and a deliberate turn stay distinct', () => {
@@ -626,6 +662,34 @@ test('Team quizzes compare distinct extremes with enough shared games and oppone
     assert.ok(!thin.rivalHigh && !thin.rivalLow);
 });
 
+test('Carry questions use counts from the correct side of a win or loss before teammate stats', () => {
+    const page = script('quiz.js',{});
+    const mates = ['甲','乙','丙','丁'].map((name,i)=>({
+        name,n:8,w:4,days:4,carryWins:[1,3,0,2][i],carryLosses:[4,1,0,3][i],
+    }));
+    const report = {
+        summary:{n:32},personal:[],shared:[5,12],
+        sections:[{},{rows:[]},{},{rows:mates},{},{},{run:[]},{rows:[]},{},{choice:[]},{games:[]}],
+    };
+    const pool = page.reportQuestions(report);
+    const sequence = page.chapterQuestions(pool,[5,12]);
+    assert.deepEqual(Array.from(sequence[5]),['carryWins','carryLosses']);
+    assert.equal(sequence[12].length,0);
+    for (const [key,answer,count] of [['carryWins','乙',3],['carryLosses','甲',4]]) {
+        const q = pool[key];
+        assert.equal(q.options[q.correct].name,answer);
+        assert.equal(q.options[q.correct].value,count);
+        assert.equal(new Set(q.options.map(x=>x.name)).size,3);
+        assert.match(q.title,/你被谁/);
+    }
+    assert.match(pool.carryWins.hint,/队友评分全队第一，你排第四或第五/);
+    assert.match(pool.carryLosses.hint,/你评分全队第一，队友排第四或第五/);
+    mates[0].carryWins = 3;
+    assert.equal(page.reportQuestions(report).carryWins,undefined);
+    mates.forEach(m=>m.carryLosses=0);
+    assert.equal(page.reportQuestions(report).carryLosses,undefined);
+});
+
 test('Missing or invalid opponent power never enters the teammate mean', () => {
     const m = script('matches.js',{});
     const b = m.makeBook({
@@ -651,7 +715,7 @@ test('Only annual windows post a report-bound action, and no ordinary credential
     vm.runInContext("annualBattleScope = {key:'public', at:'07080939'}", page);
     await page.battleRequest('analyze', params);
     assert.equal(calls[1].method, 'POST');
-    assert.equal(calls[1].url, '/annual/battle/analyze');
+    assert.equal(calls[1].url, 'battle/analyze');
     assert.equal(calls[1].headers['X-Annual-Action'], '1');
     assert.deepEqual(JSON.parse(calls[1].body), {key:'public',at:'07080939',game});
     await page.battleRequest('like', params, row);

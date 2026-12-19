@@ -2337,7 +2337,7 @@
                 }
 
                 const targetUrl = annualBattleScope
-                    ? '/annual/battle?' + new URLSearchParams({...battle.annualScope, game: gameSeq})
+                    ? 'battle?' + new URLSearchParams({...battle.annualScope, game: gameSeq})
                     : `/jump-battle?${params.toString()}`;
                 console.log('跳转URL:', targetUrl);
                 const opened = openBattleDetail(targetUrl, event, cardElement, battle, {

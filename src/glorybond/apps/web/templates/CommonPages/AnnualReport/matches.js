@@ -140,7 +140,7 @@ function openBattle(game){
    dialog.showModal()
    return
  }
- const url=new URL('/annual/battle',sharing.url)
+ const url=new URL('battle',sharing.url)
  url.searchParams.set('key',new URL(sharing.url).searchParams.get('key'))
  url.searchParams.set('at',g.time.replace(/[^0-9]/g,''))
  const frame=node('iframe')

@@ -5,7 +5,7 @@ import json
 import unittest
 
 from glorybond.features.game.annual_battles import match_book, mode_name
-from glorybond.features.game.annual_summary import CN, season
+from glorybond.features.game.annual_summary import CN, carry_counts, season
 
 LIMIT = dt.datetime(2026, 10, 13, 9, 45, tzinfo=CN)
 
@@ -89,6 +89,39 @@ def fixture(kind="regular"):
 
 
 class TemplateTests(unittest.TestCase):
+    def test_carry_wins_and_losses_reverse_the_owner_and_teammate(self):
+        def game(won, mine, *grades):
+            return {
+                "outcome": "胜利" if won else "失败",
+                "score": mine,
+                "team": {"甲": {}, "乙": {}},
+                "players": [
+                    {"relation": "teammate", "name": name, "score": grade}
+                    for name, grade in zip(["甲", "乙", None, None], grades)
+                ]
+                + [{"relation": "opponent", "name": None, "score": 16}],
+            }
+
+        counts = carry_counts(
+            [
+                game(True, 6, 10, 9, 8, 5),  # Fourth.
+                game(True, 5, 10, 9, 8, 6),  # Fifth.
+                game(False, 10, 5, 6, 9, 8),  # Both registered teammates count.
+                game(False, 6, 10, 9, 8, 5),  # Reversed roles do not count.
+                game(True, 10, 5, 6, 9, 8),
+                game(True, 5, 9, 8, 10, 6),  # First is not a known teammate.
+                game(False, 10, 8, 8, 9, 7),  # Tied for third.
+                game(True, 5, 10, 9, 8, None),
+                game(False, 10, 5, 6, 9),
+                game(False, None, 5, 6, 9, 8),
+            ]
+        )
+        self.assertEqual(
+            counts, {("甲", "胜利"): 2, ("甲", "失败"): 1, ("乙", "失败"): 1}
+        )
+        tied = carry_counts([game(True, 5, 10, 10, 8, 9)])
+        self.assertEqual(tied, {("甲", "胜利"): 1, ("乙", "胜利"): 1})
+
     def test_switched_player(self):
         d = fixture()
         s = d["sections"]

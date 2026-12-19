@@ -296,7 +296,7 @@ function month(){
  },1)
 }
 function hero(){
- if(S.answer<0&&questions[3])quiz()
+ if(waiting())quiz(currentQuestion())
  else gallery()
 }
 function streak(){
@@ -406,14 +406,14 @@ function moments(){
  },200,349)
  copy(()=>tabs(D.sections[7].rows.map(m=>m.tab),611,i),1)
 }
-function quiz(){
- const q=questions[3]
+function quiz(q){
  copy(()=>{
-  chapterLine('猜一猜',78)
-  txt('出场最多的三位英雄里',200,123,19,ink,590)
-  txt('用谁时胜率最高？',200,167,29,ink,730)
+  chapterLine('本命英雄',78)
+  const [scope,prompt]=q.title.split('，')
+  txt(scope,200,130,19,ink,590)
+  txt(prompt,200,174,29,ink,730)
   const common=q.options[q.correct].common
-  if(common?.mode)txt('这个英雄打过 '+common.count+' 局'+common.mode,200,215,14,muted,540,'center','Year',340)
+  if(common?.mode&&q.options.every(h=>h.n>=common.count))txt('这个英雄打过 '+common.count+' 局'+common.mode,200,215,14,muted,540,'center','Year',340)
  })
  q.options.forEach((b,j)=>{
   const x=80+j*120,y=j===1?354:383,key='guess'+j,press=pressure(key)
@@ -433,7 +433,7 @@ function quiz(){
 function openAnswer(b,t){
  // Open the selected poster from the verdict, without flashing the question again.
  const q=smooth((t-.045)/.67),easeIn=smooth(t/.745)
- const x=mix(77+120*questions[3].correct,200,easeIn)-14*sin(PI*easeIn)
+ const x=mix(77+120*S.pick,200,easeIn)-14*sin(PI*easeIn)
  const w=mix(100,W,q),from=mix(252,350-H/2,easeIn)
  const bottom=mix(438,395,easeIn),h=bottom-from,y=(bottom+from)*.5
  ctx.save()
@@ -485,7 +485,8 @@ function gallery(){
  copy(()=>{
    ctx.save();ctx.globalAlpha*=copyIn*smooth(phase/.51)
    const best=D.sections[1].winner
-   const label=just?'常用前三位中胜率最高':i===0?'出场最多':i===best&&b.mvp?(D.sections[1].tied?'MVP 并列最多':'MVP 最多'):'出场第 '+(i+1)+' 位'
+   const label=just==='score'?'常用前三位中场均评分最高':just?'常用前三位中胜率最高':
+     i===0?'出场最多':i===best&&b.mvp?(D.sections[1].tied?'MVP 并列最多':'MVP 最多'):'出场第 '+(i+1)+' 位'
    darkText(()=>{
      txt(label,34,287,14,'#ffe8b5',615,'left')
      const title=fullName(b.name);inkTitle(title,28,344,min(title.length<4?55:47,274/title.length))

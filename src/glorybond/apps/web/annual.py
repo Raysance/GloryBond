@@ -13,7 +13,13 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import (
+    HTMLResponse,
+    JSONResponse,
+    RedirectResponse,
+    Response,
+    StreamingResponse,
+)
 from redis.exceptions import RedisError
 
 from glorybond.apps.web.battle_actions import battle_action
@@ -125,7 +131,7 @@ def router(
     reader=reader_for,
     model_factory=annual_questions.model_client,
 ):
-    routes = APIRouter(include_in_schema=False)
+    routes = APIRouter(prefix=reports.WEB_PATH, include_in_schema=False)
     directory = Path(runtime.data_dir) / "annual" / str(reports.YEAR)
     manifest = directory / "manifest.json"
     entry = (
@@ -204,15 +210,25 @@ def router(
         payload = f"{release.version}:{until}".encode()
         return str(until) + "." + hmac.digest(key, payload, "sha256").hex()
 
-    @routes.get("/annual/report")
-    def launch():
-        if not manifest.is_file():
-            raise unavailable()
-        return HTMLResponse(entry.read_text(encoding="utf-8"), headers=HEADERS)
+    @routes.get("")
+    def existing_short_link(request: Request):
+        # Saved QR codes from the first release lack the trailing slash.
+        params = request.query_params
+        if len(params) != 1 or len(params.getlist("key")) != 1:
+            raise unavailable(404)
+        return RedirectResponse(
+            reports.WEB_PATH + "/?" + urlencode({"key": params["key"]}),
+            status_code=308,
+            headers=HEADERS,
+        )
 
-    @routes.get(f"/{reports.YEAR}-report")
+    @routes.get("/")
     async def short_report(request: Request):
         params = request.query_params
+        if not params:
+            if not manifest.is_file():
+                raise unavailable()
+            return HTMLResponse(entry.read_text(encoding="utf-8"), headers=HEADERS)
         if len(params) != 1 or len(params.getlist("key")) != 1:
             raise unavailable(404)
         try:
@@ -257,11 +273,16 @@ def router(
             raise unavailable(404)
         return selected
 
-    @routes.get("/annual/battle")
+    @routes.get("/battle")
     def annual_battle(
-        request: Request, key: str, at: str, view: str = "", game: str = ""
+        request: Request,
+        key: str,
+        at: str,
+        view: str = "",
+        game: str = "",
+        data: bool = False,
     ):
-        """The original battle page reads its usual JSON directly from /battle-data."""
+        """The native battle template and its JSON share this route and the same checks."""
         _, players, role, seq, validate = match(key, at)
         target = players[role.player_key]["role_id"]
         scope = {"key": key, "at": at}
@@ -270,12 +291,24 @@ def router(
                 raise unavailable(404)
             target = participant(seq, view)["role_id"]
             scope["view"] = str(target)
+        if data:
+            if seq is None:
+                raise unavailable(404)
+            # Reuse the normal /battle-data reader, including its perspective projection.
+            from glorybond.apps.web.utils import fetch_battle
+
+            payload = fetch_battle(str(seq), int(target))
+            if not payload or str(payload.get("head", {}).get("roleId")) != str(target):
+                raise unavailable(404)
+            validate()
+            return JSONResponse(payload, headers=HEADERS)
+        query = urlencode(dict(scope, data=1, **({"game": game} if view else {})))
         validate()
         return templates.TemplateResponse(
             request=request,
             name="CommonPages/BattleDetail.html",
             context={
-                "filename": f"/battle-data/{seq}?roleid={target}"
+                "filename": reports.WEB_PATH + "/battle?" + query
                 if seq is not None
                 else "",
                 "gameSeq": str(seq) if seq is not None else "",
@@ -287,7 +320,7 @@ def router(
             headers=FRAME_HEADERS,
         )
 
-    @routes.get("/annual/player")
+    @routes.get("/player")
     def annual_player(
         request: Request, key: str, at: str, player: str, data: bool = False
     ):
@@ -303,7 +336,7 @@ def router(
                     "key": "",
                     "filename": "",
                     "annual_frame": True,
-                    "data_url": "/annual/player?" + query,
+                    "data_url": reports.WEB_PATH + "/player?" + query,
                 },
                 headers=FRAME_HEADERS,
             )
@@ -337,7 +370,7 @@ def router(
             raise unavailable(404) from None
         return JSONResponse(payload, headers=HEADERS)
 
-    @routes.post("/annual/battle/{operation}")
+    @routes.post("/battle/{operation}")
     def annual_action(request: Request, operation: str, body: dict):
         origin = "https://" + request.headers["host"]
         if (
@@ -376,7 +409,7 @@ def router(
             raise unavailable(503) from None
         return JSONResponse(result, headers=HEADERS)
 
-    @routes.get("/annual/content")
+    @routes.get("/content")
     async def content(request: Request):
         return await render(request, *await asyncio.to_thread(authorize, request))
 
@@ -407,7 +440,7 @@ def router(
             httponly=True,
             samesite="strict",
             max_age=max(1, access.until - int(time.time())),
-            path="/annual/assets/",
+            path=reports.WEB_PATH + "/assets/",
         )
         try:
             views.prepare(
@@ -417,7 +450,7 @@ def router(
             pass
         return response
 
-    @routes.api_route("/annual/assets/{name}", methods=["GET", "HEAD"])
+    @routes.api_route("/assets/{name}", methods=["GET", "HEAD"])
     def asset(request: Request, name: str):
         match = reports.ASSET.fullmatch(name)
         cookie = request.cookies.get("annual_asset", "")
@@ -437,7 +470,7 @@ def router(
         except (OSError, KeyError, ValueError, TypeError):
             raise unavailable(404) from None
 
-    @routes.post("/annual/ask")
+    @routes.post("/ask")
     async def ask(request: Request):
         release, values, access, validate = await asyncio.to_thread(
             authorize, request, True

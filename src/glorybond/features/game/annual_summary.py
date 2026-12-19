@@ -5,6 +5,7 @@ from collections import Counter, defaultdict
 from statistics import mean
 
 from glorybond.features.game.annual_battles import frequent_mode, mode_name
+from glorybond.features.game.annual_questions import number
 
 CN = dt.timezone(dt.timedelta(hours=8))
 LANES = ("中路", "游走", "对抗路", "发育路", "打野")
@@ -176,8 +177,36 @@ def calendar(roles):
     }
 
 
+def carry_counts(rows):
+    """Win with a top teammate, or lose as the top player, with the other in fourth or fifth."""
+    counts = Counter()
+    for game in rows:
+        mine = number(game.get("score"))
+        teammates = [
+            (p.get("name"), number(p.get("score")))
+            for p in game.get("players", ())
+            if p["relation"] == "teammate"
+        ]
+        if mine is None or len(teammates) != 4 or any(s is None for _, s in teammates):
+            continue
+        # Same rank convention as battle history. Unregistered teammates count
+        # toward rank, and tied scores share the same place.
+        scores = sorted([mine, *(s for _, s in teammates)], reverse=True)
+        my_rank = scores.index(mine) + 1
+        for name, score in teammates:
+            if name not in game["team"]:
+                continue
+            rank = scores.index(score) + 1
+            if game["outcome"] == "胜利" and rank == 1 and my_rank >= 4:
+                counts[name, "胜利"] += 1
+            elif game["outcome"] == "失败" and my_rank == 1 and rank >= 4:
+                counts[name, "失败"] += 1
+    return counts
+
+
 def companions(rows):
     with_friends = [r for r in rows if r["mates"]]
+    carries = carry_counts(with_friends)
     roles = defaultdict(list)
     for r in with_friends:
         for p in r["mates"]:
@@ -203,6 +232,8 @@ def companions(rows):
                 peakWins=wins(most),
                 late=sum(g["start"].hour < 6 for g in games),
                 theirs=sum(g["mvp"] is True for g in teammates),
+                carryWins=carries[person, "胜利"],
+                carryLosses=carries[person, "失败"],
                 seconds=sum(int(g["seconds"]) for g in games),
             )
         )

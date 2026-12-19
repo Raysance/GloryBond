@@ -89,7 +89,7 @@ function lead(draw,x=200,y=350,index=0){
  }
  ctx.translate(-x,-y)
  const st=stagger;stagger=1
- const wide=[0,4,6,8,9,10,11].includes(S.page)||S.page===3&&S.answer>=0
+ const wide=[0,4,6,8,9,10,11].includes(S.page)||S.page===3&&!waiting()&&!S.feedback
  const factor=out?t*t:(1-t)**2.35
  try{
    if(wide&&factor>.007)airborne(draw,factor,S.page===0||S.page===4)
@@ -244,6 +244,7 @@ function travel(state,out,u,d,alt){
  }finally{journey=null;S=before}
 }
 function playFrame(){
+ if(S.feedback?.review){sky(3,T);quizReview(currentQuestion());return}
  const u=S.progress??1,old=leaving
  if(S.launch){leaving=null;sky(4,T);lanes();ripple();return}
  if(!S.cross||u>=1){

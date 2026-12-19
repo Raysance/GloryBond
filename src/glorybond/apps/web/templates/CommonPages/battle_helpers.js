@@ -135,7 +135,7 @@ function battleRequest(operation, params, row) {
     }
     const scope = row ? row.annualScope : annualBattleScope;
     if (!scope?.key || !scope.at) throw new Error('战局信息不完整');
-    return fetch('/annual/battle/' + operation, {
+    return fetch('battle/' + operation, {
         method: 'POST',
         headers: {...headers, 'X-Annual-Action': '1'},
         body: JSON.stringify({...scope, game: params.get('gameSeq')}),

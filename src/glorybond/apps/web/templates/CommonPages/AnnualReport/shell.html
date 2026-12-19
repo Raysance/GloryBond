@@ -31,9 +31,10 @@ nav{top:max(4px,env(safe-area-inset-top),var(--top))}footer{bottom:max(4px,env(s
 <footer><button id="prev" aria-label="上一页">上一页</button><button id="progress" aria-label="选择章节"></button>
 <button id="next"><span>下一页</span></button></footer>
 <div class="sr" id="read" aria-live="polite"></div></main>
+<section id="quizRecap" aria-label="竞猜回顾" hidden></section>
 <div id="failure" hidden role="alert">年报加载失败，请重新打开。</div>
 <dialog id="menu"><header>2026 年度战绩<button aria-label="关闭">×</button></header><div id="toc"></div>
-<p id="menuResult" hidden></p></dialog>
+<button id="menuResult" hidden></button></dialog>
 <dialog id="askbox" aria-labelledby="asktitle">
 
 <header><span id="asktitle">问 AI</span><button aria-label="关闭" autofocus>×</button></header>

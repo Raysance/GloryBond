@@ -1834,7 +1834,7 @@
             return showError('这局没有完整战绩');
 {% endif %}
             try {
-                const response = await fetch('{{filename}}');
+                const response = await fetch({{ filename|default('', true)|tojson }});
                 
                 if (!response.ok) {
                     throw new Error(`HTTP error! status: ${response.status}`);
@@ -2497,7 +2497,7 @@
                         if (annualBattleScope) {
                             const {key, at} = annualBattleScope;
                             const query = new URLSearchParams({key, at, player: roleId});
-                            window.location.assign('/annual/player?' + query);
+                            window.location.assign('player?' + query);
                             return;
                         }
 

@@ -85,7 +85,7 @@ def make_reply(roles, token, domain):
     elif reports.TICKET.fullmatch(token):
         # The selector for multiple bound roles is private, even for shared pages.
         quote = roles[int(token[:8], 16) % len(roles)]
-        url = f"https://hok.{domain}/annual/report#{token}"
+        url = f"https://hok.{domain}{reports.WEB_PATH}/#{token}"
     else:
         raise ValueError("Invalid annual report link")
     lead = "你的 2026 王者年度战报"

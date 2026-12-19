@@ -266,6 +266,20 @@ def render(data, source, shared=None, *, share="", game_names=None):
     return page
 
 
+def report_shell(share):
+    src = (TEMPLATES / "shell.html").read_text()
+    if not share:
+        return src
+    # A trailing slash permits navigation between the detail and the player list
+    # while keeping the parent frame's policy scoped to the published directory.
+    origin, _, key = share.partition(reports.WEB_PATH + "/?key=")
+    reports.share_url(origin, key)
+    return src.replace(
+        "form-action 'none'",
+        f"frame-src {origin}{reports.WEB_PATH}/; form-action 'none'",
+    )
+
+
 def _render_with_quote(data, source, shared, share, game_names):
     recording = hero_voice(data, source)
     if recording:
@@ -300,7 +314,7 @@ def _render_with_quote(data, source, shared, share, game_names):
         "data:image/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+=*", data["gameAvatar"]
     ):
         raise ValueError("游戏头像必须是内嵌图片")
-    src = (TEMPLATES / "shell.html").read_text()
+    src = report_shell(share)
     src = src.replace("@@PANEL@@", (TEMPLATES / "panel.css").read_text())
     src = src.replace("@@MATCH_STYLE@@", (TEMPLATES / "matches.css").read_text())
     code = "\n".join((TEMPLATES / (name + ".js")).read_text() for name in SCRIPTS)
@@ -318,24 +332,12 @@ def _render_with_quote(data, source, shared, share, game_names):
         for mate in data["sections"][3]["rows"][:3]
     ]
     code = (
+        f"const reportPath={packed(reports.WEB_PATH + '/')};\n"
         f"const sharing={packed(share_info(share))};\n"
         f"const printedMates={packed(teammates)};\n"
         f"const matchArt={packed(list_avatars(data, source, shared, files))};\n"
         f"const crowns={crowns};\n{units}\n{code}"
     )
-    if share:
-        # The local HTML uses the exact same online battle viewer as the site.
-        origin = share.split("/2026-report?", 1)[0]
-        if not re.fullmatch(r"https://[a-zA-Z0-9.-]+", origin):
-            raise ValueError("Invalid battle viewer origin")
-        src = src.replace(
-            "form-action 'none'",
-            f"frame-src {origin}/annual/battle; form-action 'none'",
-        )
-    if shared and share:
-        src = src.replace("base-uri 'none'", "base-uri 'self'").replace(
-            "<title>", '<base href="/annual/"><title>'
-        )
     font = TTFont(FONT / "NotoSansSC-VF.ttf", recalcTimestamp=False)
     opt = subset.Options()
     opt.hinting = False
@@ -409,10 +411,6 @@ def _render_with_quote(data, source, shared, share, game_names):
 
 
 def _inline(page, directory):
-    page = page.replace('<base href="/annual/">', "").replace(
-        "base-uri 'self'", "base-uri 'none'"
-    )
-
     def inline(match):
         path = match[0]
         raw = (directory / path).read_bytes()

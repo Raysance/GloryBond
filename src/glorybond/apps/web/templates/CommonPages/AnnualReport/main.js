@@ -1,6 +1,6 @@
 const $=id=>document.getElementById(id),surface=$('surface'),world=$('world')
-const shortLink=location.protocol==='https:'&&location.pathname==='/2026-report'&&!!sharing
-const online=shortLink||location.protocol==='https:'&&location.pathname.endsWith('/report')
+const online=location.protocol==='https:'&&location.pathname===reportPath
+const shortLink=online&&!!sharing&&new URLSearchParams(location.search).has('key')
 const canOpenAI=online||location.protocol==='file:'&&!!sharing&&navigator.onLine!==false
 const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches
 D=JSON.parse($('data').textContent);A={};T=0
@@ -29,7 +29,7 @@ function fresh(mode=''){
  const quiz=mode==='quiz'
  const guesses=quiz?Object.fromEntries(Object.keys(questions).map(page=>[page,-1])):{}
  return {mode,guesses,answers:{},feedback:null,page:0,pick:0,turn:0,progress:1,
-  answer:quiz&&questions[3]?-1:0,pairAnswer:quiz&&questions[10]?-1:0,just:false,pairJust:false,
+  pairAnswer:quiz&&questions[10]?-1:0,just:false,pairJust:false,
   flight:1,blend:1,revealed:D.sections[7].rows.map(()=>mode==='direct'),mask:null,roamTime:0,liftFrom:null}
 }
 S=fresh()
@@ -60,6 +60,8 @@ function setSize(){
  const footerTop=world.querySelector('footer').offsetTop
  if(footerTop>h*.5)scale=min(scale,(footerTop-h*.5-2)/310)
  ox=w*.5-200*scale;oy=h*.5-350*scale
+ $('quizRecap').style.top=(world.querySelector('nav').offsetTop+50)+'px'
+ $('quizRecap').style.bottom=(h-oy-577*scale)+'px'
  surface.width=round(w*dpr);surface.height=round(h*dpr)
  world.style.setProperty('--span',max(308,420*scale)+'px')
  hitKey=''
@@ -69,14 +71,13 @@ function sync(){
  let ix=order.indexOf(S.page)
  world.toggleAttribute('data-intro',ix===0)
  world.toggleAttribute('data-final',S.page===9)
- world.toggleAttribute('data-night',S.page===2)
+ world.toggleAttribute('data-night',S.page===2&&!S.feedback)
  world.toggleAttribute('data-question',waiting()||!!S.feedback)
- world.toggleAttribute('data-illustrated',!S.feedback&&!currentQuestion()?.kind&&([0,6,8,9,10,11].includes(S.page)||S.page===3&&S.answer>=0))
+ world.toggleAttribute('data-illustrated',!S.feedback&&!currentQuestion()?.kind&&([0,6,8,9,10,11].includes(S.page)||S.page===3&&!waiting()))
  world.toggleAttribute('data-flying',!!S.launch)
  const outcome=quizCaption(S,questions)
- $('menuResult').hidden=!outcome
- $('menuResult').textContent=outcome
- const showScore=outcome&&S.page===lastQuestion
+ syncQuizAnswers(outcome)
+ const showScore=outcome&&S.page===lastQuestion&&!S.feedback
  $('progress').setAttribute('aria-label','打开目录，当前为'+names[S.page]+(showScore?'，'+outcome:''))
  $('prev').disabled=!ix
  $('next').querySelector('span').textContent=S.feedback?'继续':'下一页'
@@ -164,7 +165,7 @@ function announce(){
   0:()=>last()+'有 '+s.mates+' 局和群友同队。',
   1:()=>{const [n,w]=b[0].months[i];return (i+1)+' 月，'+n+' 局，'+w+' 胜。'+peerLine(b[0].company[i])},
   2:()=>i+' 点，'+b[4].hours[i][0]+' 局，群友同队 '+b[4].hours[i][1]+' 局。'+peerLine(b[4].company[i]),
-  3:()=>S.answer<0?questions[3].title:b[1].rows[i].name+'，'+b[1].rows[i].n+' 局，'+b[1].rows[i].mvp+' 次 MVP。',
+  3:()=>b[1].rows[i].name+'，'+b[1].rows[i].n+' 局，'+b[1].rows[i].mvp+' 次 MVP。',
   4:()=>b[2].rows[i].name+'，'+b[2].rows[i].n+' 局。',
   5:()=>{const a=b[3].rows[i];return a.name+'，同队 '+a.n+' 局，'+a.w+' 胜。对方拿了 '+a.theirs+' 次 MVP。'},
   6:()=>{const m=b[6].run[i];return '第 '+(i+1)+' 胜，'+roundLabel(m)+'，'+m.name+'，'+[m.k,m.d,m.a].join(' / ')+(m.mates.length?'，同队有 '+m.mates.join('、'):'')},
@@ -189,7 +190,7 @@ function selectPoint(){
  switch(S.page){
   case 1:selection={month:i+1};break
   case 2:selection={hour:i};break
-  case 3:selection=S.answer>=0?{hero:b[1].rows[i].name}:{};break
+  case 3:selection={hero:b[1].rows[i].name};break
   case 4:selection={lane:b[2].rows[i].name};break
   case 12:case 5:selection={mate:b[3].rows[i].name};break
   case 6:selection={match:b[6].run[i].time};break
@@ -236,7 +237,7 @@ function enter(page,dir=1,play=true){
 }
 function step(dir){
  if(!prepared||!S.mode)return
- if(S.feedback&&dir>0)return action('showData')
+ if(S.feedback&&(dir>0||S.feedback.review))return action('showData')
  if(dir>0&&waiting())return
  if(S.page===4&&S.flight<1&&dir>0){action('skip');return}
  const ix=order.indexOf(S.page)+dir
@@ -248,7 +249,8 @@ function action(v){
  if(v==='quiz'||v==='direct')return chooseMode(v)
  if(v==='showData'){
    if(!S.feedback)return
-   S.feedback=null;S.revealAt=T;hitKey='';selectPoint();paint();return
+   if(!S.feedback.review)S.revealAt=T
+   S.feedback=null;hitKey='';selectPoint();paint();return
  }
  if(S.feedback||waiting()&&(!Array.isArray(v)||!['resolve','guess','pair'].includes(v[0])))return
  if(v==='next')return step(1)
@@ -309,7 +311,7 @@ function action(v){
       S.just=true
      }
    }
-   if(op==='guess'){S.answer=i;S.pick=q.correct;S.just=true;S.previous=null;S.artDir=i===0?-1:1}
+   if(op==='guess'){S.pick=q.correct;S.just=q.metric;S.previous=null;S.artDir=i===0?-1:1}
    if(op==='pair'){
      S.pairAnswer=i;S.pairJust=true;S.previous=null
    }
@@ -391,7 +393,7 @@ function sideways(){
  if(waiting()||S.feedback)return 0
  if(S.page===1)return 12
  if(S.page===2)return 24
- if(S.page===3&&S.answer>=0)return D.summary.heroes
+ if(S.page===3)return D.summary.heroes
  if(S.page===5)return min(5,D.sections[3].rows.length)
  if(S.page===6)return D.sections[6].run.length
  if(S.page===7&&S.revealed[S.pick])return D.sections[7].rows.length
@@ -443,7 +445,7 @@ world.addEventListener('pointermove',e=>{
  if(!waiting()&&S.page===12&&!reduce&&horizontal){
     S.wheelPosition=S.pick-dx/112;paint()
  }
- if(touch.mode==='free'&&S.page===3&&S.answer>=0&&!reduce&&!journey){
+ if(touch.mode==='free'&&S.page===3&&!waiting()&&!S.feedback&&!reduce&&!journey){
    S.drag=horizontal?C(dx*.44,-85,85):0
    paint()
  }
@@ -481,7 +483,7 @@ world.addEventListener('wheel',e=>{
  step(movement.direction)
 },{passive:false})
 document.addEventListener('keydown',e=>{
- if(idle()||e.repeat||e.altKey||e.ctrlKey||e.metaKey)return
+ if(idle()||e.repeat||e.altKey||e.ctrlKey||e.metaKey||e.target.closest?.('#quizRecap'))return
  if(S.page===7&&!waiting()&&!S.revealed[S.pick]&&e.code==='Space'){e.preventDefault();return action('uncover')}
  if(['ArrowLeft','ArrowRight'].includes(e.key)){
   e.preventDefault();return panBy(e.key==='ArrowRight'?1:-1)
@@ -500,7 +502,16 @@ order.slice(0,-1).forEach((p,i)=>{
  $('toc').appendChild(b)
 })
 $('next').onclick=()=>step(1);$('prev').onclick=()=>step(-1)
-$('progress').onclick=()=>$('menu').showModal()
+$('progress').onclick=()=>{$('menu').showModal();$('menu').scrollTop=0}
+$('menuResult').onclick=()=>{
+ if(!quizCaption(S,questions))return
+ $('menu').close()
+ if(!S.feedback){
+   S.feedback={key:questionOrder[lastQuestion].at(-1),review:true}
+   selectPoint();paint()
+ }
+ $('quizRecap').querySelector('ol').scrollTop=0
+}
 window.addEventListener('resize',setSize)
 // Keep the common chapter art and only a few additional posters decoded.
 const printArt=[...D.sections[1].rows.slice(0,3),D.sections[7].rows[0]].filter(Boolean).map(b=>'p'+b.icon)
