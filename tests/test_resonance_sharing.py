@@ -110,7 +110,15 @@ class ResonanceSharingTests(unittest.TestCase):
         def image_asset(url):
             requested.append(url)
             return Image.new('RGBA', (100, 100), '#4488bb')
-        with tempfile.TemporaryDirectory() as tmp, patch.object(ZFILE, 'load_battle_report_image', side_effect=image_asset):
+        from io import BytesIO
+        api = import_project_module('glorybond.integrations.api')
+        def equipment(url, *, timeout):
+            image = BytesIO()
+            image_asset(url).save(image, "PNG")
+            return image.getvalue()
+        with (tempfile.TemporaryDirectory() as tmp,
+              patch.object(ZFILE, 'load_battle_report_image', side_effect=image_asset),
+              patch.object(api, 'wzry_battle_image_bytes', side_effect=equipment)):
             source = Path(tmp) / 'battle.json'; target = Path(tmp) / 'battle.png'
             source.write_text(json.dumps(detail), encoding='utf-8')
             renderer = GEN.BattleUIGenerator()

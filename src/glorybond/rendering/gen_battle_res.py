@@ -22,6 +22,13 @@ def _skills(player):
     return (player.get("battleRecords") or {}).get("selectedSkills") or []
 
 
+def _equipment_urls(player):
+    slots = (player.get("battleRecords") or {}).get("finalEquips") or []
+    for slot in slots[:6]:
+        url = slot.get("equipIcon") if isinstance(slot, dict) else None
+        yield url if isinstance(url, str) and not url.startswith("/api/placeholder/") else None
+
+
 def _extra_height(player):
     return ceil(len(_skills(player)) / 4) * SKILL_HEIGHT
 
@@ -193,13 +200,13 @@ class BattleUIGenerator:
         cy = y + ui.ROW / 2
         scale = PLAYER_SCALE
         self._avatar(player, x=101, y=cy, size=84, scale=scale)
-        equips = (player.get("battleRecords") or {}).get("finalEquips") or []
+        equips = list(_equipment_urls(player))
         c.text(164, cy - 25 * scale if equips else cy, player["basicInfo"].get("roleName") or "未知玩家",
                30 * scale, ui.INK, ui.NAME_WEIGHT, limit=255)
         equip_y = cy + 24 * scale
-        for i, equip in enumerate(equips[:6]):
+        for i, url in enumerate(equips):
             x = 182 + i * 43
-            art = self._download_image((equip or {}).get("equipIcon"), (72, 72))
+            art = self.equipment.get(url)
             if art is not None:
                 c.circle_image(art, x, equip_y, 36 * scale)
             else:
@@ -221,6 +228,10 @@ class BattleUIGenerator:
         head = data.get("head", {})
         self.me = self._find_current_player(data, head.get("roleId"))
         teams = [(data.get(side + "Team") or {}, data.get(side + "Roles") or []) for side in ("red", "blue")]
+        self.equipment = zfile.load_battle_report_images(
+            (url for _, players in teams for player in players for url in _equipment_urls(player)),
+            equipment=True,
+        )
         if self.me in teams[1][1] or (self.me is None and head.get("acntCamp") is not None
                                     and str(teams[1][0].get("acntCamp")) == str(head["acntCamp"])):
             teams.reverse()

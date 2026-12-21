@@ -1133,17 +1133,14 @@ def load_battle_report_image(url, *, max_cache_age=None, download_timeout=None, 
     from glorybond.integrations.api import wzry_battle_image_bytes
     from glorybond.time import current_timestamp
 
-    for marker, extension in (("custom_wzryequip", "png"), ("custom_wzry_E1", "jpg")):
-        if marker in url:
-            identifier = url.rsplit("/", 1)[-1].split(".")[0]
-            import re
-            valid_identifier = (identifier.isascii() and identifier.isdigit()) or (
-                marker == "custom_wzry_E1" and re.fullmatch(r"[a-fA-F0-9]{32}", identifier))
-            if valid_identifier:
-                local = os.path.join(project_root, "resources", "wzry_images", marker, identifier + "." + extension)
-                if os.path.isfile(local):
-                    with Image.open(local) as image:
-                        return image.convert("RGBA")
+    if "custom_wzry_E1" in url:
+        import re
+        identifier = url.rsplit("/", 1)[-1].split(".")[0]
+        if re.fullmatch(r"[0-9]+|[a-fA-F0-9]{32}", identifier):
+            local = os.path.join(project_root, "resources", "wzry_images", "custom_wzry_E1", identifier + ".jpg")
+            if os.path.isfile(local):
+                with Image.open(local) as image:
+                    return image.convert("RGBA")
     path = os.path.join(battle_image_cache_path, hashlib.sha256(url.encode()).hexdigest() + ".img")
     cached_image = None
     if os.path.isfile(path):
@@ -1216,18 +1213,25 @@ def load_watch_lineup_images(data):
     return load_battle_report_images(player.get(key) for key in ("hero_icon", "role_icon") for player in players)
 
 
-def load_battle_report_images(sources, *, download=None):
+def load_battle_report_images(sources, *, download=None, equipment=False):
     """Resolve a bounded set of public report icons, tolerating individual failures."""
     from concurrent.futures import ThreadPoolExecutor, wait
+
+    def load(url):
+        if equipment:
+            # Camp can replace the image at the very same URL between reports.
+            from glorybond.integrations.api import wzry_battle_image_bytes
+            content = (download or wzry_battle_image_bytes)(url, timeout=8)
+            return pil_image_from_bytes(content, max_pixels=8_000_000).convert("RGBA")
+        return load_battle_report_image(url, max_cache_age=604800, download_timeout=8, download=download)
 
     images = {}
     urls = list(dict.fromkeys(url for url in sources if url))
     if not urls:
         return images
     pool = ThreadPoolExecutor(max_workers=min(40, len(urls)), thread_name_prefix="battle-artwork")
-    futures = {pool.submit(load_battle_report_image, url, max_cache_age=604800, download_timeout=8,
-                           download=download): url
-               for url in urls[:40]}
+    limit = 120 if equipment else 40  # Six equipment slots per player, including 10v10.
+    futures = {pool.submit(load, url): url for url in urls[:limit]}
     try:
         done, _ = wait(futures, timeout=12)
         for future in done:
