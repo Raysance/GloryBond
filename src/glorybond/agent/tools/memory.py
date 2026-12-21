@@ -265,3 +265,67 @@ def search_history_records(records, queries, *, user_ids=None, limit=8, exclude_
         record["matches"] = query_scores.get(index, [])
         results.append(record)
     return results
+
+
+def history_index_terms(text):
+    """Match the original unique-token BM25 vocabulary, including long links/IDs."""
+    import hashlib
+
+    # GIN keys must fit in a page. ':' is outside the ordinary token alphabet.
+    return [word if len(word) <= 512 else ":" + hashlib.sha256(word.encode()).hexdigest()
+            for word in tokenize_history_text(text)]
+
+
+def rank_history_candidates(queries, token_lists, rows, count, total_length, *, limit=8):
+    """Rank a stream of scoped GIN hits and not-yet-indexed messages.
+
+    Each term is unique per document. Document frequencies must include every
+    matching row in the request snapshot, not only the top results. Retain compact
+    integer postings, not message bodies or a dictionary per matching message.
+    """
+    from array import array
+    import heapq
+
+    postings = {word: array("I") for words in token_lists for word in words}
+    orders, lengths = array("q"), array("I")
+    for row in rows:
+        terms = row["terms"]
+        if terms is None:
+            terms = history_index_terms(row["pending_text"])
+            total_length += len(terms)
+        hit = False
+        for term in terms:
+            if term in postings:
+                postings[term].append(len(orders))
+                hit = True
+        if hit:
+            orders.append(row["message_order"])
+            lengths.append(len(terms))
+
+    avg = max(total_length / max(count, 1), 1)
+    fused, matches = Counter(), {}
+    scores = array("d", [0]) * len(orders)
+    for query, words in zip(queries, token_lists):
+        touched = array("I")
+        for term in words:
+            indexes = postings[term]
+            if not indexes:
+                continue
+            inverse = math.log(1 + (count - len(indexes) + 0.5) / (len(indexes) + 0.5))
+            for i in indexes:
+                if not scores[i]:
+                    touched.append(i)
+                denominator = 1 + 1.5 * (0.25 + 0.75 * lengths[i] / avg)
+                scores[i] += inverse * 2.5 / denominator
+
+        def key(i):
+            return scores[i], i
+
+        best = heapq.nlargest(max(3 * limit, 10), touched, key=key)
+        for rank, i in enumerate(best, 1):
+            fused[i] += 1 / (60 + rank)
+            matches.setdefault(i, []).append({"query": query, "bm25": round(scores[i], 4)})
+        for i in touched:
+            scores[i] = 0
+    top = heapq.nlargest(limit, fused, key=lambda i: (fused[i], i))
+    return [(orders[i], round(fused[i], 6), matches[i]) for i in top]

@@ -115,3 +115,19 @@ QQ 消息、图片和轨迹沿用现有出口。trace 请求/响应及工具结�
 内部 `chat_power_team_flags` 按 `(game_seq,side)` 聚合完整阵容。人数为5、授权字段全部明确false/0且团队底蕴0/NULL时，项目人机队标记为true；人数或授权信息不全为NULL，有授权者或有效团队底蕴则为false。`participant_side_is_bot` / `rival_side_is_bot` 提供个人视角，整局 `my_side_is_bot` / `opponent_side_is_bot` 保留采集视角。标记不使用player_key、昵称或错误次数。分别核对标记未知、人机样本及有效底蕴分母，说明有效范围和影响判断的缺口，按需报告明细。
 
 `participant_result` 将采集方的 `True`、`False` 和中文胜负统一为该参赛者视角的“胜利”或“失败”，对方反转，阵营或结果未知时为 NULL。整局 JSON 保留原值。分析连胜后的对局时，在已收录战绩上按开局前的序列分组，再关联该局评估。把本局结果计入连胜长度，会把本局输掉的场次排除在连胜组之外。
+
+## 群聊倒排索引
+
+已有 `schema.sql` 和 `chat_readonly.sql` 的环境在项目根目录使用归档写入账号执行以下维护命令。连接配置沿用 `HOK_DATABASE_DSN`。首次启用前核对磁盘、交换区和可用内存，避开其他大批次。
+
+```bash
+PYTHONPATH=src .venv/bin/python -m tools.maintenance.build_chat_search --batch-size 256
+```
+
+1. `chat_search.sql` 在原始归档之外建立按消息标识关联的词项表与 GIN 索引。触发器在新增、修改正文、变更所属群或发言时间时标记待处理。删除由外键级联。消息正文仍只取自归档。
+2. 维护程序按消息顺序分批锁定和处理，每批独立提交。中断后重跑同一命令，跳过已完成的记录。确认所有归档消息都有对应行后，用 `chat_search_views.sql` 发布受群权限保护的两个内部视图。更新分词规则或词典时，在维护窗口使用 `--rebuild` 全量重建，完成后再启用新规则。
+3. Bot 在归档事务的保存点内更新新消息词项。分词失败仍保留归档和待处理标记。外部导入、编辑后可重跑维护命令。未处理的行检索时临时分词，避免漏查和使用过期正文。旧库尚未安装视图时继续用原检索。无需在应用启动时重建。
+4. 只读 worker 在同一可重复读快照按可信群、提问时间和触发消息排除条件计算语料规模及平均长度。用参数化词项查 GIN，流式处理候选，按原 BM25 和 RRF 排序，最后通过 `hok.chat_history_messages` 读取至多 8 条。分数相同时按时间、消息 ID、群号降序决胜。普通私聊无跨群权限，管理员私聊不排除与私聊 ID 恰好相同的群消息。
+5. `hok_chat_reader` 对原始归档和私有索引表没有直接权限。两个内部视图不加入模型 SQL 白名单。模型可见的工具参数与返回字段保持原样。
+
+核验时对照可见消息数、命中条数、顺序、评分、冷启动和重复检索耗时。写入账号可用 `SELECT count(*) FILTER (WHERE terms IS NULL) FROM hok.chat_search_documents` 检查待处理量。单元测试见 `tests.test_chat_search_index`。

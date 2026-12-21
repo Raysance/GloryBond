@@ -99,4 +99,13 @@ GRANT SELECT (
     sent_at, source_timestamp, message_text
 ) ON hok.chat_history_messages TO hok_chat_reader;
 
+-- Optional internal lookup views, excluded from the model SQL catalog.
+DO $search$
+BEGIN
+    IF to_regclass('hok.chat_search_stats_v1') IS NOT NULL THEN
+        GRANT SELECT ON hok.chat_search_stats_v1,hok.chat_search_matches_v1 TO hok_chat_reader;
+    END IF;
+END
+$search$;
+
 COMMIT;

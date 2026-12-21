@@ -849,6 +849,8 @@ def upsert_group_chat_message(record, trusted_group_id=None):
     with _connect() as connection:
         with connection.cursor() as cursor:
             cursor.execute(_GROUP_CHAT_UPSERT_SQL, values)
+            from glorybond.storage.chat_search import index_upserts
+            index_upserts(connection, [(row[0], row[1], row[6])])
     return {"group_id": row[0], "message_id": row[1]}
 
 
@@ -868,6 +870,8 @@ def upsert_group_chat_messages(records):
         with _connect() as connection:
             with connection.cursor() as cursor:
                 cursor.executemany(_GROUP_CHAT_UPSERT_SQL, list(unique.values()))
+                from glorybond.storage.chat_search import index_upserts
+                index_upserts(connection, ((r[0], r[1], r[6]) for r in unique.values()))
     return {"source_records": len(records),
             "upserted_records": len(unique), "invalid_records": invalid}
 

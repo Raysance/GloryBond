@@ -145,6 +145,8 @@ QQ/Web 共享 `agent/capabilities.py` 的分析约定和 `agent/reply_style.py` 
 
 数据问答先用日常话给具体发现、关键比较和实际含义，区分样本现象、规律和原因。明细按需提供，估算交代口径或关键假设，缺项只说影响判断的资料，不追加自我保留或局限清单。简短偏好只引导篇幅。简版沿用原校验和修复预算，整理失败只允许摘录符合限制的完整首段并标为节选，否则保留原文。详细正文与本人历史不截断，不按关键词改写。
 
+群聊检索沿用可信入口和只读事务，按发言时间、消息 ID、群号稳定排序。数据库写入经 `storage/chat_search.py` 增量分词，独立 PostgreSQL GIN 倒排索引由 `tools/maintenance/build_chat_search.py` 分批初始化。只读 worker 按群和时间筛选，在同一快照内统计、召回、按原 BM25/RRF 排序并取回前 8 条。触发器使编辑和补导立即失效，未分词记录按需读正文。索引表、内部视图和分词结果不进模型 SQL 目录或对话。变更分词规则必须同步重建，见[检索维护](src/glorybond/storage/sql/CHAT_AGENT.md#群聊倒排索引)。
+
 ## 服务器与部署
 
 共享 Redis 在主机侧用 `list-compress-depth 1` 压缩长列表。AI 事件仍按原 JSON 顺序和会话有效期读写。切换已有列表需校验条数、逐条内容及顺序，保留原到期时间，遇并发写入放弃替换。开机压缩交换区由 [glorybond-zram.service](deployment/server_modules/glorybond-zram.service) 独立管理，保留磁盘交换文件。主机配置不随 Bot/Web 自动部署，操作和复核见[服务器维护](deployment/server_modules/README.md#内存与交换区)。

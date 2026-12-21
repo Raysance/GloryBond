@@ -305,6 +305,8 @@ def db_connection(scope=None, *, context=None):
     )
     with conn.cursor() as cur:
         cur.execute("SET TRANSACTION READ ONLY")
+        if scope is not None:
+            cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         cur.execute("SELECT set_config('statement_timeout',%s,true)", (str(statement_timeout),))
         cur.execute("SELECT set_config('lock_timeout','5000',true)")
         if scope is not None:
@@ -673,28 +675,89 @@ def read_battle_analysis(args):
             **compact_battle_analysis(saved["payload"], saved.get("detail"))}
 
 
+def indexed_history(conn, queries, where, params):
+    """Read corpus statistics, postings and winners under the same scoped snapshot."""
+    memory = CONTEXT["memory"]
+    normalized = list(dict.fromkeys(str(q or "").strip() for q in queries if str(q or "").strip()))
+    token_lists = [memory["history_index_terms"](q) for q in normalized]
+    terms = sorted({term for words in token_lists for term in words})
+    with conn.cursor() as cur:
+        cur.execute("SELECT count(*) AS n, coalesce(sum(token_count),0) AS total "
+                    "FROM hok.chat_search_stats_v1 d WHERE " + where, params)
+        stats = cur.fetchone()
+        if not terms or not stats["n"]:
+            return [], stats["n"]
+        cur.execute("SELECT set_config('hok.chat_search_terms',%s::text[]::text,true)", (terms,))
+    with conn.cursor(name="chat_candidates", binary=True) as cur:
+        cur.itersize = 512
+        cur.execute(
+            """SELECT d.message_order,d.terms,
+                      CASE WHEN d.terms IS NULL THEN (
+                          SELECT h.message_text FROM hok.chat_history_messages h
+                          WHERE (h.group_id,h.message_id)=(d.group_id,d.message_id)
+                      ) END AS pending_text
+               FROM hok.chat_search_matches_v1 d WHERE """ + where +
+            " ORDER BY d.source_timestamp,d.message_id,d.group_id", params)
+        top = memory["rank_history_candidates"](
+            normalized, token_lists, cur, stats["n"], stats["total"], limit=8)
+    if not top:
+        return [], stats["n"]
+    with conn.cursor() as cur:
+        cur.execute(
+            """SELECT d.message_order,h.group_id,h.message_id,h.user_id,h.reply_to_message_id,
+                      h.source_timestamp AS timestamp,h.message_text AS text
+               FROM hok.chat_search_stats_v1 d
+               CROSS JOIN LATERAL (
+                   SELECT group_id,message_id,user_id,reply_to_message_id,source_timestamp,message_text
+                   FROM hok.chat_history_messages
+                   WHERE group_id=d.group_id AND message_id=d.message_id LIMIT 1
+               ) h
+               WHERE d.message_order=ANY(%s::bigint[]) AND """ + where,
+            ([order for order, _, _ in top], *params))
+        winners = {row.pop("message_order"): row for row in cur}
+    return [{**winners[order], "score": score, "matches": matches}
+            for order, score, matches in top], stats["n"]
+
+
 def search_history(args):
     scope = trusted_scope(args["principal"], args.get("group_id"))
-    with db_connection(scope) as conn:
-        with conn.cursor() as cur:
-            sql = "SELECT group_id,message_id,user_id,reply_to_message_id,source_timestamp AS timestamp,message_text AS text FROM hok.chat_history_messages"
-            params = []
-            if args.get("before_timestamp") is not None:
-                sql += " WHERE source_timestamp<=%s"
-                params.append(args["before_timestamp"])
-            cur.execute(sql + " ORDER BY source_timestamp", params)
-            rows = cur.fetchall()
     group = args["principal"].get("group_id")
     exclude = args.get("exclude_message_id")
-    if group and exclude is not None:
-        rows = [row for row in rows if not (
-            str(row["group_id"]) == str(group) and str(row["message_id"]) == str(exclude)
-        )]
     queries = list(dict.fromkeys([args["original_query"], *args.get("queries", [])]))
-    hits = CONTEXT["memory"]["search_history_records"](rows, queries, limit=8)
+    filters, params = [], []
+    if scope != "*":
+        filters.append("d.group_id=%s")
+        params.append(scope)
+    if args.get("before_timestamp") is not None:
+        filters.append("d.source_timestamp<=%s")
+        params.append(args["before_timestamp"])
+    if group and exclude is not None:
+        filters.append("d.message_id<>%s")
+        params.append(str(exclude))
+    where = " AND ".join(filters) or "TRUE"
+    memory = CONTEXT["memory"]
+    with db_connection(scope) as conn:
+        with conn.cursor() as cur:
+            ready = False
+            if "rank_history_candidates" in memory:
+                cur.execute("SELECT to_regclass('hok.chat_search_matches_v1') IS NOT NULL AS ready")
+                ready = cur.fetchone()["ready"]
+            if not ready:
+                # A new installation can serve the original path until backfill publishes both views.
+                cur.execute(
+                    """SELECT group_id,message_id,user_id,reply_to_message_id,
+                              source_timestamp AS timestamp,message_text AS text
+                       FROM hok.chat_history_messages d WHERE """ + where +
+                    " ORDER BY source_timestamp,message_id,group_id", params)
+                rows = cur.fetchall()
+        if ready:
+            hits, count = indexed_history(conn, queries, where, params)
+        else:
+            hits = memory["search_history_records"](rows, queries, limit=8)
+            count = len(rows)
     return {
         "messages": hits,
-        "archive_messages": len(rows),
+        "archive_messages": count,
         "queries": queries,
         "scope": "all_saved_groups" if scope == "*" else "current_group" if group else "selected_group",
         "group_id": None if scope == "*" else scope,

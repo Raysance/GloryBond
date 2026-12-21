@@ -226,6 +226,8 @@ node --test tests/test_agent_usage.js tests/test_agent_image_ui.js
 
 自动测试使用脚本模型，不调用付费服务。真实 SSH/SQL/Python/API 的检查在开发时手动完成，不接入启动或部署诊断。
 
+群聊相关性检索用 PostgreSQL GIN 存储分词结果。QQ 和本地 Web 的 worker 在只读快照中用相同的分词规则计算 BM25，再按 RRF 融合多个查询。新发言、编辑、补导与删除由归档侧维护。见[群聊倒排索引](../storage/sql/CHAT_AGENT.md#群聊倒排索引)。
+
 共享 SQL 限制由根 `config.yaml#AgentSQL` 管理，字体与 QQ 合图布局为 `AgentPlots`。事实校验和 BM25/RRF 在 `src/glorybond/agent/tools/memory.py`，由适配器传入 worker，与旧 Hok 聊天代码没有依赖。
 
 KPL网络、体积和返回预算为根 `AgentKPL`，默认15秒、2MiB、列表最多100条、嵌套列表最多50条、数据正文16000字符。协议目录在 `resources/agent/kpl/catalog.json`；HTTP客户端与工具schema在外部适配层，内核没有KPL依赖。启动时将当前目录与客户端代码提供给业务SSH worker，服务器配置优先覆盖本地公开默认值；首次部署前可在本地直接调试新工具。选手分均榜使用网站实际分页，其他已验证列表由适配器过滤后分页，不给不支持分页的接口强塞page/pageSize。时间带时区时按上海日期过滤，无时区时间仅使用源日期。重启适配器加载修改，自动测试可运行 `local_debugger/.venv/bin/python -m unittest tests.test_agent_kpl`。
