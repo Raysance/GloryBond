@@ -133,6 +133,8 @@ class BattleListPaginationTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
 
     def run_daily_workflow(self, *, exporting=False, fail_second_page=False):
+        self.games[0]["evaluateUrlV3"] = "https://example.org/926ba0111984464ad46e72dc93157fcd.png"
+        self.games[1]["evaluateUrlV3"] = ""
         profile = {"roleList": [{"roleId": 42, "roleName": "Alice"}],
                    "head": {"mods": [{"modId": 701, "name": "最强王者",
                                        "param1": json.dumps({"rankingStar": 12})},
@@ -180,6 +182,8 @@ class BattleListPaginationTests(unittest.TestCase):
             self.assertEqual(result["peak_score"], 1820)
             self.assertEqual(len(result["details"]), 65)
             self.assertEqual([detail["GameSeq"] for detail in result["details"]], list(range(1000, 1065)))
+            self.assertEqual([row["Medal"] for row in result["details"][-3:]], [None, "", "顶级"])
+            self.assertNotIn("evaluateUrlV3", result["details"][-1])
             self.assertEqual(len(details.call_args.args[0]), 65)
             personal_payload = write.call_args_list[0].args[1]
             self.assertEqual(len(personal_payload["btlist"]["list"]), 66)

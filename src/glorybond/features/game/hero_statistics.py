@@ -4,6 +4,7 @@ import collections
 
 from glorybond import runtime as dmc
 from glorybond.config.settings import *
+from glorybond.features.game.hero_medals import battle_medal, history_medals, medal_summary
 
 
 def _zfunc_call(name, *args, **kwargs):
@@ -19,6 +20,7 @@ def fetch_history(*args, **kwargs):
 def wzry_get_official(*args, **kwargs):
     return _zfunc_call("wzry_get_official", *args, **kwargs)
 
+
 def single_player_single_hero_process(username,heroid,heroname,this_season=True):
     from glorybond.time import time_r, time_delta, str_to_time
 
@@ -29,7 +31,7 @@ def single_player_single_hero_process(username,heroid,heroname,this_season=True)
     res = wzry_get_official(reqtype="herostatistics", userid=userid, roleid=roleid, heroid=heroid)
 
     # 提取核心数据
-    hero_info = res.get("heroInfo", {})
+    hero_info = res.get("heroInfo") or {}
     tier_dict = getattr(dmc, "herotier", {})
     herotier = tier_dict.get(heroname, "未知")
     winNum = int(hero_info.get("winNum") or 0)
@@ -41,14 +43,14 @@ def single_player_single_hero_process(username,heroid,heroname,this_season=True)
     heropower = power_data[-1]["value"] if power_data else 0
     month_heropower_incre = (power_data[-1]["value"] - power_data[0]["value"]) if len(power_data) > 1 else 0
 
-    month_mvp = int(hero_info.get("mvpCount") or 0)
-    month_medal = int(hero_info.get("goldCount") or 0) + int(hero_info.get("silverCount") or 0) + int(hero_info.get("bestCount") or 0)
+    recent = [game for game in res.get("zjList") or [] if isinstance(game, dict)
+              and str(game.get("HeroID1", heroid)) == str(heroid)]
 
     # 获取本地历史数据（用于详细统计）
     end_date = time_r()
     if(this_season):
         start_date = str_to_time(this_season_start_date)
-        TimeLim=f"本赛季({this_season_start_date.replace('-','')}-now)"
+        TimeLim=f"本赛季（{this_season_start_date} 至今）"
     else:
         start_date = time_delta(end_date, -30)
         TimeLim="近30日"
@@ -77,23 +79,31 @@ def single_player_single_hero_process(username,heroid,heroname,this_season=True)
         lines.append(line_delim)
         lines.append(f"{TimeLim}表现")
         lines.append(f"{total_games_h}场  胜率{round(win_rate_h*100,1)}%  均分{avg_grade_h}")
-        lines.append(f"MVP×{mvp_h}  牌子×{month_medal}  KDA {round(avg_kill_h,1)}/{round(avg_dead_h,1)}/{round(avg_assist_h,1)}")
+        lines.append(f"MVP×{mvp_h}  KDA {round(avg_kill_h,1)}/{round(avg_dead_h,1)}/{round(avg_assist_h,1)}")
+        medals = history_medals(hero_games, userid, roleid, recent=recent)
+        lines.append(medal_summary(medals) or "牌子暂无数据")
     else:
         lines.append(line_delim)
         lines.append(f"{TimeLim}无对局记录")
 
-    # 添加成就牌（如果有特殊成就才显示）
-    medal_list = res.get("medalList") or []
-    if medal_list and len(medal_list) > 0:
+    # The hero endpoint's own sample can include today's games and other modes.
+    recent_summary = medal_summary(battle_medal(game) for game in recent)
+    if recent_summary:
         lines.append(line_delim)
-        lines.append("成就")
-        for medal_info in medal_list[:3]:  # 最多显示3个
-            info = medal_info.get("UserMedalInfo") if isinstance(medal_info, dict) else str(medal_info)
-            if info:
-                lines.append(f"  · {info}")
+        lines.append(f"营地最近{len(recent)}场")
+        lines.append(recent_summary)
+
+    # Regional titles are distinct from per-match performance badges.
+    titles = [item.get("UserMedalInfo") if isinstance(item, dict) else item
+              for item in res.get("medalList") or []]
+    titles = [title.strip() for title in titles if isinstance(title, str) and title.strip() and "//" not in title]
+    if titles:
+        lines.extend([line_delim, "成就"])
+        lines.extend(f"  · {title}" for title in titles[:3])
 
     return "\n".join(lines)
-# 单一玩家、所有英雄
+
+
 def single_player_mult_hero_process(username, days=30, top_n=3, min_games=2, this_season=False, *, as_report=False):
     """Return the existing summary, or its structured facts for the two-image reply."""
     from glorybond.time import time_r, time_delta, str_to_time
@@ -117,7 +127,8 @@ def single_player_mult_hero_process(username, days=30, top_n=3, min_games=2, thi
     tier_dict = getattr(dmc, "herotier", {})
     total_tier_val = 0
     tier_counted_games = 0
-    for g in games:
+    medals = history_medals(games, userid, roleidlist.get(username))
+    for g, medal in zip(games, medals):
         hn = g.get('HeroName', '未知')
         if hn in tier_dict:
             try:
@@ -125,7 +136,9 @@ def single_player_mult_hero_process(username, days=30, top_n=3, min_games=2, thi
                 tier_counted_games += 1
             except:
                 pass
-        s = hero_stats.setdefault(hn, {'count': 0, 'wins': 0, 'grades': [], 'kills': 0, 'deads': 0, 'assists': 0, 'mvp': 0})
+        s = hero_stats.setdefault(hn, {'count': 0, 'wins': 0, 'grades': [], 'kills': 0, 'deads': 0,
+                                       'assists': 0, 'mvp': 0, 'medals': []})
+        s['medals'].append(medal)
         s['count'] += 1
         if g.get('Result') == '胜利':
             s['wins'] += 1
@@ -162,7 +175,8 @@ def single_player_mult_hero_process(username, days=30, top_n=3, min_games=2, thi
             'avg_grade': avg_grade,
             'grade_available': bool(s['grades']),
             'kda': [round(avg_k, 2), round(avg_d, 2), round(avg_a, 2)],
-            'mvp': s['mvp']
+            'mvp': s['mvp'],
+            'medals': medal_summary(s['medals']),
         }
 
     # 排名列表
@@ -231,6 +245,11 @@ def single_player_mult_hero_process(username, days=30, top_n=3, min_games=2, thi
     else:
         lines.append("  无满足最小出场次数的英雄")
 
+    ranked = {row['hero']: row['medals'] for group in (top_by_play, top_by_win, top_by_grade)
+              for row in group if row['medals']}
+    if ranked:
+        lines.extend([line_delim, "上榜英雄牌子"])
+        lines.extend(f"【{hero}】{summary}" for hero, summary in ranked.items())
     return "\n".join(lines)
 
 
@@ -248,6 +267,8 @@ def hero_history_text(report):
             kda = '/'.join(str(value) for value in row['kda'])
             lines.append(f"{row['hero']}{tier} · {row['count']}场 · 出场率{row['play_rate']*100:.1f}% · "
                          f"胜率{row['win_rate']*100:.1f}% · 均分{grade} · KDA {kda}")
+            if row.get("medals"):
+                lines.append(row["medals"])
         if not section['rows']:
             lines.append('—')
     return '\n'.join(lines)

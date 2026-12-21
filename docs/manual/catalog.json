@@ -1336,6 +1336,11 @@
         "皮肤返场",
         "返场排行",
         "常用英雄",
+        "牌子",
+        "顶级",
+        "金牌",
+        "银牌",
+        "铜牌",
         "技能",
         "胜率"
       ],
@@ -1353,6 +1358,14 @@
           "symbol": "hero_statistics_reply"
         },
         {
+          "path": "src/glorybond/features/game/hero_statistics.py",
+          "symbol": "single_player_single_hero_process"
+        },
+        {
+          "path": "src/glorybond/features/game/hero_medals.py",
+          "symbol": "history_medals"
+        },
+        {
           "path": "src/glorybond/apps/qq/handlers/hero.py",
           "symbol": "honor_power_reply"
         },
@@ -1362,7 +1375,7 @@
         }
       ],
       "parent": "game",
-      "summary": "#我的安琪拉保留原有英雄统计并附简洁图片；#我的英雄返回历史汇总和客户端英雄两张图片；#我的数据支持时间与分路筛选。图中真实昵称、分路或英雄、统计范围同样醒目，概览下方增加详细数据。支持配置玩家昵称与精确别名，群u查询保持原样。"
+      "summary": "#我的安琪拉分列本赛季已收录战绩与营地近期样本的顶级、金牌、银牌、铜牌。#我的英雄展示近30天或指定赛季的英雄榜和牌子。支持登记昵称与别名。群u查询保持原样。"
     },
     {
       "id": "heroes_1",

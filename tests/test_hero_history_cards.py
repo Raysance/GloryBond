@@ -97,6 +97,8 @@ class HistoryModelTests(unittest.TestCase):
 class HistoryImageTests(unittest.TestCase):
     def test_same_card_style_avatars_and_all_three_rankings_fit_without_explanations(self):
         report = {**history_report(), "label": "LYG.未央"}
+        medals = "顶级×1  金牌×0  银牌×0  铜牌×1（已知2/3场）"
+        report["sections"][0]["rows"][0]["medals"] = medals
         content = BytesIO()
         Image.new("RGB", (72, 72), "#123abc").save(content, format="PNG")
         drawn, original = [], ImageDraw.ImageDraw.text
@@ -116,6 +118,7 @@ class HistoryImageTests(unittest.TestCase):
         self.assertLess(image.width * image.height, 8_000_000)
         body_y = RENDER._header_plan(report, ZFILE.player_client_report_font, {})[3]
         self.assertEqual(image.getpixel((100, body_y + 196)), (18, 58, 188))
+        self.assertIn(medals, drawn)
         for text in ("LYG.未央", "出场率 TOP", "胜率 TOP", "评分 TOP", "KDA  2.0 / 3.0 / 6.0", "66.7%", "—"):
             self.assertIn(text, drawn)
         self.assertFalse(any(word in text for text in drawn for word in ("配置别名", "说明", "客户端", "raw", "UID", "暂缺")))

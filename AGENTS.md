@@ -49,6 +49,7 @@ GloryBond 将 QQ Bot、Web 和共享 AI 能力统一维护在 `Raysance/GloryBon
 - 跨模块编排、外部协议、文件/数据库访问与图片绘制分别复用 `features/facade.py`、`integrations/api.py`、`storage/files.py` / `storage/database.py` 与 `rendering/`；时间和通用日志复用 `time.py`、`common.py`。本次目录迁移不同时改变业务规则。
 - `agent_runtime`、`hok_research`、`hok_camp_client` 保留 SDK 公开包名，由 `src/` 下的精确链接指向私有 submodule。公开边界检查只接受这三个指定链接，不允许复制 SDK 实现。
 - 功能手册的源码索引随模块移动同步维护，使用 `tools/maintenance/validate_agent_manual.py` 验证。开发工具与测试不进入线上应用包。
+- 个人英雄牌子由 `features/game/hero_medals.py` 识别营地五路共 20 张 V3 评价图。旧版 silver 可对应顶级、银牌或铜牌，不作换算。日汇总在 `Medal` 保存中文档位，空串表示明确无牌，缺失或未知保留空值。旧记录按账号、角色与本次战局集合批量读取已保存的参赛者评价，详情缺失时从同角色当日个人快照匹配同局。不逐局请求营地或改写旧档。单英雄的营地近期样本单列，个人多英雄汇总沿用原统计范围和榜单门槛。
 - `.env`、`config.yaml`、运行数据、登录会话、公开产物和日志路径继续沿用，发布不得因源码移动重建存储。原有 `local_debugger/.venv` 是私有环境，调试代码改由 `tools/debugger/` 管理。
 
 

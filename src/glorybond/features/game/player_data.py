@@ -8,6 +8,7 @@ from glorybond import runtime as dmc
 from glorybond.storage import database as zdb, files as zfile
 from glorybond import time as ztime
 from glorybond.config.settings import fin, mapname_replace_rule, ranklist
+from glorybond.features.game.hero_medals import battle_medal
 
 
 def _runtime():
@@ -281,6 +282,7 @@ def _wzry_data_impl(realname, savepath, target_userid, target_roleid, target_dat
             'GameSeq':str(game['gameSeq']) if game.get('clientOnly') else int(game['gameSeq']),\
             'Params':runtime.extract_url_params(game['detailUrl']),\
             'Others':build_battle_keywords(game),\
+            'Medal':battle_medal(game),\
             **({'Source':'player_client', 'DataMissing':game['clientMissing'], 'GradeMissing':True,
                 'SelectedSkillIds':game.get('selectedSkillIds')} if game.get('clientOnly') else {})\
                 } for game in today_btl]

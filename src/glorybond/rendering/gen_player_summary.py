@@ -200,7 +200,9 @@ def history_heroes_card(report, font, bands, avatar_bytes):
             c.text(156, top + 4, row["hero"], 28, bold=True, width=210)
             if row["tier"] is not None:
                 c.text(156, top + 44, "梯度 " + str(row["tier"]), 18, MUTED, width=210)
-            c.text(156, top + 74, "KDA  " + " / ".join(str(value) for value in row["kda"]), 18, MUTED, width=900)
+            c.text(156, top + 74, "KDA  " + " / ".join(str(value) for value in row["kda"]), 18, MUTED, width=290)
+            if row.get("medals"):
+                c.text(1056, top + 74, row["medals"], 18, MUTED, anchor="rt", width=590)
             for x, value, percent in ((480, row["count"], False), (660, row["play_rate"] * 100, True),
                                       (850, row["win_rate"] * 100, True), (1056, row["avg_grade"], False)):
                 color = win_rate_color(value, bands) if x == 850 else INK

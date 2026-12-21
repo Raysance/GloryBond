@@ -388,6 +388,33 @@ def upsert_battle_detail(game_seq, payload, source_path=None):
     return {"battle_details": 1, "participants": len(roles)}
 
 
+def read_battle_evaluation_icons(user_id, role_id, game_seqs):
+    """Only project the requested participant's badge from previously archived games."""
+    with _connect() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT b.game_seq, COALESCE(p.payload #>> '{battleStats,evaluateIconV3}', (
+                    SELECT game->>'evaluateUrlV3'
+                    FROM hok.personal_snapshots s
+                    CROSS JOIN LATERAL jsonb_array_elements(
+                        CASE WHEN jsonb_typeof(s.payload #> '{btlist,list}') = 'array'
+                             THEN s.payload #> '{btlist,list}' ELSE '[]'::jsonb END
+                    ) AS game
+                    WHERE s.snapshot_date = b.snapshot_date AND s.user_id = b.user_id
+                      AND s.target_role_id = b.role_id AND ltrim(game->>'gameSeq', '0') = b.game_seq::text
+                    LIMIT 1
+                )) AS icon
+                FROM hok.battle_records b
+                LEFT JOIN hok.battle_participants p
+                  ON p.game_seq = b.game_seq AND p.user_id = b.user_id AND p.role_id = b.role_id
+                WHERE b.user_id = %s AND b.role_id = %s AND b.game_seq = ANY(%s::bigint[])
+                """,
+                (user_id, role_id, game_seqs),
+            )
+            return {row["game_seq"]: row["icon"] for row in cursor.fetchall()}
+
+
 def read_battle_detail(game_seq):
     with _connect() as connection:
         with connection.cursor() as cursor:
