@@ -49,6 +49,8 @@ QQ `#在线` 沿用 `features/game/online_status.py` 的营地与 Steam 并发�
 
 观战后的结束战绩确认由 `apps/qq/handlers/watch_reports.py` 编排，`features/game/watch_report.py` 从已有详情路由投影精确对局参数并匹配历史行；`storage/watch_reports.py` 保存短期确认和跨重启任务；群确认按机器人和群共享，任一同群成员可回答，首个有效回答原子消费，私聊仍按本人会话隔离。任务保留原请求者和原目的地，`scheduler.py` 注册检查。单局生成复用个人战绩处理器，统一消息出口复用同一文字/图片组装。
 
+QQ 时长排行由 `features/game/game_activity.py` 汇总王者与 Steam 记录，调用 `rendering/gen_gametime_table.py` 生成单张 PNG。顶部游戏分布最多 8 项。主榜按同人合并，Steam 明细从合并前的账号记录生成。`integrations/steam.py#steam_player_names` 仅为有时长的账号分批请求 GetPlayerSummaries，按账号匹配 `personaname`，渲染层只接收昵称和时长。王者图标来自 `storage/files.py#load_online_status_icons`。Steam 的 `appid` 与 `img_icon_url` 取自本轮近期游戏记录，经 `integrations/steam.py#steam_app_icon_url` 校验后复用在线图的 CDN 读取及图片缓存。个人文字查询不取图或查询昵称。
+
 根目录只保留项目说明、统一依赖、启动脚本及这些职责明确的目录：
 
 | 目录 | 内容 |

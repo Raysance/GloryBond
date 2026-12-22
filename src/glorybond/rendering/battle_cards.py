@@ -108,6 +108,14 @@ def _points(*args):
     return tuple(round(n * SCALE) for n in args)
 
 
+def app_icon(card, image, left, cy, size):
+    side = size * SCALE
+    mask = Image.new("L", (side, side))
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, side - 1, side - 1), round(side * .22), fill=255)
+    icon = ImageOps.fit(image, mask.size, method=Image.Resampling.LANCZOS)
+    card.image.paste(icon, _points(left, cy - size / 2), mask)
+
+
 @dataclass(frozen=True)
 class Row:
     height: int
@@ -177,9 +185,8 @@ class Card:
         thumb = ImageOps.fit(image, (n, n), method=Image.Resampling.LANCZOS)
         self.image.paste(thumb, _points(x - size / 2, y - size / 2), mask)
 
-    def gauge(self, x, y, fraction, color):
+    def gauge(self, x, y, fraction, color, *, radius=49, stroke=6):
         """An open arc with round ends. The center is reserved for the primary value."""
-        radius, stroke = 49, 6
         outer = radius + stroke / 2
         bounds = _points(x - outer, y - outer, x + outer, y + outer)
         for length, fill in ((1, "#dfe7ec"), (fraction, color)):

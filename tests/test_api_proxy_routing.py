@@ -1,7 +1,7 @@
 import json
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tools.debugger import import_project_module
 
@@ -85,6 +85,26 @@ class ClashProxyRoutingTests(unittest.TestCase):
         self.assertTrue(all(session.closed for session in self.sessions))
         for call in self.calls:
             self.assert_clash_call(call)
+
+    def test_steam_names_are_batched_by_id_and_partial_failures_keep_known_names(self):
+        self.responses.append(FakeResponse({"response": {"players": [
+            {"steamid": "102", "personaname": " Another "},
+            {"steamid": "101", "personaname": "First"},
+            {"steamid": "103", "personaname": " "},
+            {"steamid": "200", "personaname": "Not in this batch"},
+        ]}}))
+        self.responses.append(SimpleNamespace(raise_for_status=Mock(side_effect=TimeoutError("test-secret"))))
+        ids = [str(i) for i in range(100, 201)] + ["101", "bad", "201,202"]
+        with self.assertLogs(level="WARNING") as warnings:
+            names = STEAM.steam_player_names("test-secret", ids)
+        self.assertEqual(names, {"101": "First", "102": "Another"})
+        self.assertNotIn("test-secret", str(warnings.output))
+        self.assertEqual(len(self.calls), 2)
+        for call, count in zip(self.calls, (100, 1)):
+            self.assert_clash_call(call)
+            self.assertEqual(len(call["kwargs"]["params"]["steamids"].split(",")), count)
+        self.assertEqual(STEAM.steam_player_names("key", []), {})
+        self.assertEqual(len(self.calls), 2)
 
     def test_steam_avatars_use_the_best_available_public_image_and_never_follow_redirects(self):
         digest = "a" * 40

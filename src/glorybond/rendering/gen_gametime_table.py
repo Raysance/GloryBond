@@ -1,3 +1,34 @@
+"""QQ playtime ranking and per-game breakdown on the shared match canvas."""
+
+import re
+from dataclasses import dataclass
+
+from glorybond.rendering import battle_cards as ui
+from glorybond.rendering import emoji_renderer
+from glorybond.storage import files
+
+
+HOK = "王者荣耀"
+TOTAL_X, SHARE_X = 425, 610
+PLAYER_HEIGHT = 94
+DETAIL_LINE = 38
+PLATFORMS = (("honor_of_kings", HOK, 811, ui.TEAL), ("steam", "Steam", 1045, ui.BLUE))
+GAME_X, GAME_WIDTH = 124, 288
+GAME_SIZE = 25
+LEGEND_WIDTH = 268
+LEGEND_SIZE = 23
+MAX_SLICES = 8
+GAME_COLORS = (
+    ui.TEAL[1], ui.BLUE[1], ui.PURPLE[1], ui.GOLD[1], ui.CORAL[1],
+    "#48b1cb", "#dc87b4", "#8497ae",
+)
+MEDALS = (
+    ("#efae38", "#ffedb8", "#985a08"),
+    ("#9babbe", "#edf3fc", "#50627d"),
+    ("#da9168", "#ffe4d0", "#a45028"),
+)
+
+
 def merge_gametime_rows(rows, sameuser, namenick=None):
     """Merge per-account gametime rows into main accounts by sameuser mapping.
 
@@ -58,299 +89,293 @@ def merge_gametime_rows(rows, sameuser, namenick=None):
     return out
 
 
-def gen(rows, games, save_path: str, title: str = "游戏时长排行"):
-    """Generate neon glow gametime matrix image.
+def _hours(value):
+    if not value:
+        return ui.MISSING
+    return "<0.1" if value < .05 else f"{value:.1f}"
 
-    rows: [{player,total,games:{game:hours}, subs:[...]}]
-    """
-    import os
-    import math
-    from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
-    try:
-        from glorybond.rendering.emoji_renderer import draw_text_with_emoji
-    except Exception as e:
-        import importlib.util
-        import pathlib
+def _width(value, face):
+    return sum(face.getlength(s) if kind == "text" else face.size
+               for kind, s in emoji_renderer.iter_simple_emoji(value)) / ui.SCALE
 
-        this_dir = pathlib.Path(__file__).resolve().parent
-        mod_path = this_dir / "emoji_renderer.py"
-        spec = importlib.util.spec_from_file_location("emoji_renderer", str(mod_path))
-        if spec is None or spec.loader is None:
-            raise Exception(f"emoji_renderer_load_failed: {str(mod_path)} {repr(e)}")
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        draw_text_with_emoji = getattr(mod, "draw_text_with_emoji")
 
-    def load_font(size: int, bold: bool = False):
-        candidates = [
-            "/usr/share/fonts/chinese/simhei.ttf",
-            "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
-            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-            "C:/Windows/Fonts/msyh.ttc",
-            "C:/Windows/Fonts/simhei.ttf",
-            "C:/Windows/Fonts/arial.ttf",
-        ]
-        for path in candidates:
-            try:
-                if os.path.exists(path):
-                    return ImageFont.truetype(path, size + (2 if bold else 0))
-            except Exception:
-                continue
-        return ImageFont.load_default()
+def _label(card, x, cy, value, size, weight, color, width):
+    """Reserve one em per emoji when fitting a name to the column."""
+    label = " ".join(str(value).split())[:128]
+    if all(ord(ch) <= 0xffff for ch in label):
+        card.text(x, cy, label, size, color, weight, limit=width)
+        return
+    face = card.font(size, weight)
+    if _width(label, face) > width:
+        while label and _width(label + "…", face) > width:
+            label = label[:-1]
+        label += "…"
+    _, top, _, bottom = face.getbbox("时")
+    emoji_renderer.draw_text_with_emoji(
+        card.image, (x * ui.SCALE, cy * ui.SCALE - (top + bottom) / 2),
+        label, face, color, face.size, "resources/wzry_images/tmp/twemoji",
+    )
 
-    def measure(draw: ImageDraw.ImageDraw, font, text: str):
-        bbox = draw.textbbox((0, 0), str(text), font=font)
-        return bbox[2] - bbox[0], bbox[3] - bbox[1]
 
-    def clamp01(x: float):
-        return 0.0 if x < 0 else (1.0 if x > 1 else x)
+def _header(card, title, counts, total, platforms, icon):
+    period = re.fullmatch(r"最近(\d+)天游戏时长排行", title)
+    heading = "时长排行" if period or title == "游戏时长排行" else title
+    x = 58
+    if icon is not None:
+        ui.app_icon(card, icon, x, 72, 76)
+        x += 99
+    card.text(x, 72, heading, 56, ui.INK, 700, limit=595)
+    if period:
+        days = period[1]
+        if len(platforms) == 1:
+            window = f"近 {days} 天" if platforms[0][1] == HOK else "近 14 天"
+        else:
+            window = "近 14 天" if days == "14" else f"王者近 {days} 天 · Steam 近 14 天"
+        card.box(x + 254, 54, 2, 36, "#c1d3de")
+        card.text(x + 284, 72, window, 29 if len(window) < 10 else 24, ui.TEXT, 500, limit=395)
+    players, games = counts
+    card.text(1138, 49, f"合计  {_hours(total)} 小时", 37, ui.INK, 650, "r")
+    card.text(1138, 96, f"{players} 位玩家  ·  {games} 款游戏", 26, ui.GREY, 460, "r")
 
-    def pick_color(v: float, avg: float, max_above: float, max_below: float):
-        if v >= avg:
-            denom = max_above if max_above > 0 else 1.0
-            strength = clamp01((v - avg) / denom)
-            return (46, 204, 113), math.sqrt(strength)
-        denom = max_below if max_below > 0 else 1.0
-        strength = clamp01((avg - v) / denom)
-        return (231, 76, 60), math.sqrt(strength)
 
-    def luma(rgb):
-        r, g, b = rgb
-        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+def _rank(card, rank, cy):
+    x = 91
+    if rank > len(MEDALS):
+        card.text(x, cy, rank, 32, ui.GREY, 560, "c")
+        return
+    rim, inside, ink = MEDALS[rank - 1]
+    for sign in (-1, 1):
+        ribbon = [ui._points(x + sign * dx, cy + dy) for dx, dy in
+                  ((1, 13), (19, 6), (26, 33), (15, 29), (8, 37))]
+        card.draw.polygon(ribbon, fill=rim)
+    card.dot(x, cy - 5, 27, rim)
+    card.dot(x, cy - 5, 23, inside)
+    card.text(x, cy - 5, rank, 31, ink, 750, "c")
 
-    def best_text_color(rgb):
-        return "#FFFFFF" if luma(rgb) < 140 else "#0B0F1A"
 
-    def render_glow_tile(w: int, h: int, color_rgb, strength: float):
-        strength = clamp01(strength)
-        radius = max(10, int(min(w, h) * 0.24))
-        inner_alpha = int(18 + 55 * strength)
-        edge_alpha = int(85 + 170 * strength)
-        blur_r = 10 + int(10 * strength)
+def _identity(card, row, rank, cy):
+    _rank(card, rank, cy)
+    name_y = cy - 17 * len(row["subs"])
+    _label(card, 147, name_y, row["player"], 33, 540, ui.INK, 202)
+    for j, sub in enumerate(row["subs"]):
+        y = name_y + 36 + j * 31
+        name, _, hours = sub.removeprefix("(").removesuffix(")").rpartition(" ")
+        if not name:
+            _label(card, 147, y, hours, 23, 450, ui.GREY, 208)
+            continue
+        face = card.font(23, 450)
+        available = 198 - _width(hours, face)
+        _label(card, 147, y, name, 23, 450, ui.GREY, available)
+        card.text(157 + min(available, _width(name, face)), y, hours, 23, ui.GREY, 450)
 
-        mask_edge = Image.new("L", (w, h), 0)
-        d_edge = ImageDraw.Draw(mask_edge)
-        d_edge.rounded_rectangle([12, 10, w - 12, h - 10], radius=radius, outline=edge_alpha, width=6)
-        mask_edge = mask_edge.filter(ImageFilter.GaussianBlur(radius=blur_r))
-        glow = Image.new("RGBA", (w, h), (*color_rgb, 0))
-        glow.putalpha(mask_edge)
 
-        mask_fill = Image.new("L", (w, h), 0)
-        d_fill = ImageDraw.Draw(mask_fill)
-        d_fill.rounded_rectangle([12, 10, w - 12, h - 10], radius=radius, fill=inner_alpha)
-        fill_layer = Image.new("RGBA", (w, h), (*color_rgb, 0))
-        fill_layer.putalpha(mask_fill)
+def _players(card, top, rows, totals, platforms):
+    ranges = ui.columns(rows, totals)
+    bands = []
+    accent = "#cdf3e5" if totals["honor_of_kings"] else "#dcecff"
+    for row in rows:
+        tint = ui.mix("#f7fafd", accent, ranges["total"].fraction(row["total"]))
+        bands.append(ui.Row(row["height"], tint, False, False))
+    single = len(platforms) == 1
+    _, name, _, palette = platforms[0]
+    total_x, share_x = (525, 904) if single else (TOTAL_X, SHARE_X)
+    single_label = "王者荣耀时长" if name == HOK else "Steam 时长"
+    headings = [(total_x, single_label if single else "总时长"), (share_x, "全榜占比")]
+    if not single:
+        headings.extend((x, title) for _, title, x, _ in platforms)
+    card.team(top, 0, headings, bands, label="玩家", palette=palette)
+    y = top + ui.CAP
+    for rank, row in enumerate(rows, 1):
+        cy = y + row["height"] / 2
+        _identity(card, row, rank, cy)
+        hours = row["total"]
+        card.gauge(total_x, cy, ranges["total"].fraction(hours), ui.PURPLE[1], radius=38, stroke=5)
+        number = _hours(hours)
+        size = 28 if len(number) <= 4 else 23 if len(number) == 5 else 19
+        card.text(total_x, cy + 2, number, size, ui.PURPLE[0], 660, "c", 68)
+        share = hours / totals["total"]
+        if single:
+            card.box(682, cy - 6, 300, 12, "#eaf0f5", 6)
+            card.box(682, cy - 6, 300 * share, 12, palette[1], min(6, 150 * share))
+            card.text(1135, cy, f"{share:.1%}", 33, ui.TEXT, 540, "r")
+        else:
+            card.text(share_x, cy, f"{share:.1%}", 33, ui.TEXT, 540, "c")
+            for key, _, x, colors in platforms:
+                value = row[key]
+                card.metric(x, cy, ranges[key], value, _hours(value), colors, width=164, size=33)
+        y += row["height"]
+    return y
 
-        return Image.alpha_composite(glow, fill_layer)
 
-    def estimate_width(text: str, font, emoji_size: int):
-        w = 0.0
-        for ch in str(text):
-            if ord(ch) > 0xFFFF:
-                w += emoji_size
-            else:
-                try:
-                    w += font.getlength(ch)
-                except Exception:
-                    tmp = Image.new("RGB", (10, 10), (255, 255, 255))
-                    dtmp = ImageDraw.Draw(tmp)
-                    w += dtmp.textlength(ch, font=font)
-        return w
+@dataclass
+class Game:
+    name: str
+    lines: list[str]
+    legend: list[str]
+    players: list[tuple[str, float]]
+    total: float
 
-    def wrap_label(text: str, max_width: float, font, emoji_size: int):
-        raw = str(text).strip()
-        if not raw:
-            return [""]
-        parts = raw.split(" ")
-        lines = []
-        cur = ""
-        for part in parts:
-            cand = part if not cur else (cur + " " + part)
-            if estimate_width(cand, font, emoji_size) <= max_width:
-                cur = cand
-                continue
-            if cur:
-                lines.append(cur)
-                cur = ""
-            if estimate_width(part, font, emoji_size) <= max_width:
-                cur = part
-                continue
-            tmp = ""
-            for ch in part:
-                cand2 = tmp + ch
-                if estimate_width(cand2, font, emoji_size) <= max_width:
-                    tmp = cand2
-                else:
-                    if tmp:
-                        lines.append(tmp)
-                    tmp = ch
-            if tmp:
-                cur = tmp
-        if cur:
-            lines.append(cur)
-        return lines
+    @property
+    def height(self):
+        return max(82, 32 * len(self.lines) + 20, DETAIL_LINE * ((len(self.players) + 1) // 2) + 22)
 
-    scale = 2
 
-    def S(x: int):
-        return int(x * scale)
+def _game_lines(name, font, width):
+    """Break long names at words, falling back to characters for CJK and long tokens."""
+    lines, line = [], ""
+    for word in str(name).split():
+        candidate = (line + " " + word).strip()
+        if _width(candidate, font) <= width:
+            line = candidate
+            continue
+        if line:
+            lines.append(line)
+        line = ""
+        for ch in word:
+            if _width(line + ch, font) > width:
+                lines.append(line)
+                line = ""
+            line += ch
+    return lines + [line]
 
-    font_title = load_font(S(52), bold=True)
-    font_header = load_font(S(30), bold=True)
-    font_axis = load_font(S(32), bold=True)
-    font_axis_sub = load_font(S(26), bold=False)
-    font_total = load_font(S(30), bold=True)
-    font_cell = load_font(S(30), bold=False)
 
-    emoji_cache_dir = os.path.join("resources","wzry_images", "tmp", "twemoji")
+def _games(rows, games, steam_players=None):
+    font = files.daily_report_font(GAME_SIZE * ui.SCALE, 530)
+    legend_font = files.daily_report_font(LEGEND_SIZE * ui.SCALE, 500)
+    details = []
+    for game in games:
+        if steam_players is not None and game != HOK:
+            players = list(steam_players.get(game, ()))
+        else:
+            players = [(row["player"], row["games"][game]) for row in rows if row["games"].get(game)]
+        if players:
+            players.sort(key=lambda pair: pair[1], reverse=True)
+            details.append(Game(game, _game_lines(game, font, GAME_WIDTH),
+                                _game_lines(game, legend_font, LEGEND_WIDTH),
+                                players, sum(h for _, h in players)))
+    return sorted(details, key=lambda g: g.total, reverse=True)
 
-    labels = []
-    totals = []
-    for r in rows:
-        main = str(r.get("player") or "")
-        subs = [str(x) for x in (r.get("subs") or [])]
-        labels.append([main] + subs)
-        totals.append(float(r.get("total") or 0))
 
-    matrix = []
-    cols = len(games)
-    for r in rows:
-        gmap = r.get("games") or {}
-        matrix.append([float(gmap.get(g, 0) or 0) for g in games])
+def _distribution_games(games):
+    """Keep up to eight slices without collapsing any individual game in the details."""
+    if len(games) <= MAX_SLICES:
+        return games
+    split = MAX_SLICES - 1
+    rest = games[split:]
+    label = f"其他（{len(rest)} 款）"
+    return games[:split] + [Game(label, [], [label], [], sum(game.total for game in rest))]
 
-    rows_n = len(labels)
-    col_stats = []
-    for j in range(cols):
-        col_vals = [matrix[i][j] for i in range(rows_n) if matrix[i][j] > 0]
-        active_n = len(col_vals)
-        avg = sum(col_vals) / active_n if active_n else 0.0
-        max_v = max(col_vals) if col_vals else 0.0
-        min_v = min(col_vals) if col_vals else 0.0
-        col_stats.append(
-            {"avg": avg, "max_above": max(0.0, max_v - avg), "max_below": max(0.0, avg - min_v)}
-        )
 
-    line_h_main = S(38)
-    line_h_sub = S(32)
-    max_lines = max((len(x) for x in labels), default=1)
-    text_h = line_h_main + max(0, max_lines - 1) * line_h_sub
+def _legend_rows(games):
+    for i in range(0, len(games), 2):
+        pair = games[i:i + 2]
+        yield pair, 54 + 32 * (max(len(g.legend) for g in pair) - 1)
 
-    cell_h = max(S(110), text_h + S(26))
-    cell_w = S(240)
-    total_w = S(190)
-    share_w = S(190)
-    gap_x = S(16)
-    gap_y = S(16)
 
-    dummy = Image.new("RGBA", (10, 10), (0, 0, 0, 0))
-    d0 = ImageDraw.Draw(dummy)
+def _game_icon(card, image, x, cy, size):
+    if image is not None:
+        ui.app_icon(card, image, x, cy, size)
+        return
+    # A neutral group of tiles also works for a game with no public artwork.
+    card.box(x, cy - size / 2, size, size, "#e1e8f1", size * .22)
+    for dx in (.21, .53):
+        for dy in (-.29, .03):
+            card.box(x + size * dx, cy + size * dy, size * .26, size * .26, "#8294ae", 2)
 
-    left_w = 0
-    for lines in labels + [["玩家"]]:
-        for idx, line in enumerate(lines):
-            f = font_axis if idx == 0 else font_axis_sub
-            w, _ = measure(d0, f, line)
-            left_w = max(left_w, w + (S(18) if idx > 0 else 0))
-    left_w = max(left_w + S(28), S(220))
 
-    top_h = S(150)
-    header_h = S(110)
+def _distribution(card, games, total, icons):
+    """The bar and legend share the same order and unrounded game totals."""
+    start = 60
+    gap = 3
+    available = 1080 - gap * (len(games) - 1)
+    for i, game in enumerate(games):
+        width = available * game.total / total
+        card.box(start, 138, width, 22, GAME_COLORS[i], min(8, width / 2))
+        start += width + gap
+    top = 176
+    for i, (pair, height) in enumerate(_legend_rows(games)):
+        cy = top + height / 2
+        for j, game in enumerate(pair):
+            x = 60 + j * 570
+            _game_icon(card, icons.get(game.name) if game.players else None, x, cy, 40)
+            card.dot(x + 36, cy + 16, 10, "white")
+            card.dot(x + 36, cy + 16, 7.5, GAME_COLORS[i * 2 + j])
+            for line, value in enumerate(game.legend):
+                _label(card, x + 54, cy + 32 * (line - (len(game.legend) - 1) / 2),
+                       value, LEGEND_SIZE, 500, ui.TEXT, LEGEND_WIDTH)
+            hours = _hours(game.total)
+            card.text(x + 413, cy, hours + " h", 23 if len(hours) <= 5 else 19, ui.GREY, 470, "r")
+            share = game.total / total
+            label = "<0.1%" if share < .0005 else f"{share:.1%}"
+            card.text(x + 510, cy, label, 26, ui.INK, 620, "r")
+        top += height
 
-    grid_w = cols * cell_w + max(0, cols - 1) * gap_x
-    grid_h = rows_n * cell_h + max(0, rows_n - 1) * gap_y
 
-    total_x = left_w + S(54)
-    share_x = total_x + total_w + S(22)
-    x0 = share_x + share_w + S(22)
-    y0 = top_h + header_h
+def _details(card, top, games, icons):
+    scale = ui.Column.from_values(g.total for g in games)
+    bands = [ui.Row(g.height, (238, 245, 255), False, False) for g in games]
+    card.team(top, 0, [(502, "合计"), (874, "Steam 昵称与时长")], bands, label="Steam 明细", palette=ui.BLUE)
+    y = top + ui.CAP
+    for i, game in enumerate(games):
+        if i:
+            card.divider(y)
+        cy = y + game.height / 2
+        _game_icon(card, icons.get(game.name), 64, cy, 48)
+        for j, line in enumerate(game.lines):
+            _label(card, GAME_X, cy + 32 * (j - (len(game.lines) - 1) / 2),
+                   line, GAME_SIZE, 530, ui.INK, GAME_WIDTH)
+        card.metric(502, cy, scale, game.total, _hours(game.total), ui.BLUE, width=150, size=33, scale=.9)
+        first_y = cy - DETAIL_LINE / 2 * ((len(game.players) - 1) // 2)
+        for j, (name, hours) in enumerate(game.players):
+            x, line_y = 633 + 270 * (j % 2), first_y + DETAIL_LINE * (j // 2)
+            if j % 2:
+                card.box(x - 21, line_y - 13, 2, 26, "#d9e4ef")
+            _label(card, x, line_y, name, 26, 480, ui.TEXT, 143)
+            card.text(x + 230, line_y, _hours(hours), 26, ui.BLUE[0], 570, "r", 80)
+        y += game.height
 
-    canvas_w = x0 + grid_w + S(54)
-    canvas_h = y0 + grid_h + S(64)
 
-    img = Image.new("RGB", (canvas_w, canvas_h), (255, 255, 255))
-    draw = ImageDraw.Draw(img)
+def render(rows, games, title, icons=None, steam_players=None):
+    """Group small games only in the overview and retain the merged player order."""
+    icons = icons or {}
+    players = []
+    for row in rows:
+        times = row["games"]
+        steam = sum(hours for game, hours in times.items() if game != HOK)
+        subs = row.get("subs") or []
+        players.append({**row, "honor_of_kings": times.get(HOK) or None, "steam": steam or None,
+                        "subs": subs, "height": max(PLAYER_HEIGHT, 60 + 31 * len(subs))})
+    totals = {key: sum(row[key] or 0 for row in players) for key in ("total", "honor_of_kings", "steam")}
+    platforms = [p for p in PLATFORMS if totals[p[0]]]
+    if not platforms:
+        card = ui.Card(300 + ui.FOOT)
+        card.text(58, 86, title, 56, ui.INK, 700, limit=1080)
+        card.box(28, 172, ui.WIDTH - 56, 128, "white", 30)
+        card.text(600, 236, "暂无可用的时长记录", 30, ui.GREY, 500, "c")
+        return card.finish(None)
+    ranked_games = _games(players, games, steam_players)
+    distribution = _distribution_games(ranked_games)
+    details = [game for game in ranked_games if game.name != HOK]
+    top = 144
+    if len(distribution) > 1:
+        top = 195 + sum(height for _, height in _legend_rows(distribution))
+    height = top + ui.CAP + sum(row["height"] for row in players)
+    if details:
+        height += ui.GAP + ui.CAP + sum(g.height for g in details)
+    card = ui.Card(height + ui.FOOT, corners=((202, 243, 229), (216, 232, 255)))
+    icon = icons.get(ranked_games[0].name) if len(ranked_games) == 1 else None
+    _header(card, title, (len(players), len(ranked_games)), totals["total"], platforms, icon)
+    if len(distribution) > 1:
+        _distribution(card, distribution, totals["total"], icons)
+    bottom = _players(card, top, players, totals, platforms)
+    if details:
+        _details(card, bottom + ui.GAP, details, icons)
+    card.text(1147, height + ui.FOOT / 2, "时长单位为小时", 22, ui.GREY, 430, "r")
+    return card.finish(None)
 
-    tw, th = measure(draw, font_title, title)
-    draw.text(((canvas_w - tw) // 2, S(34)), str(title), fill="#000000", font=font_title)
 
-    band_dark = (245, 247, 250)
-    band_light = (255, 255, 255)
-    for i in range(rows_n):
-        by = y0 + i * (cell_h + gap_y) - gap_y // 2
-        bh = cell_h + gap_y
-        band = band_dark if (i % 2 == 1) else band_light
-        draw.rectangle([total_x - S(10), by, x0 + grid_w + S(10), by + bh], fill=band)
-
-    for i, lines in enumerate(labels):
-        row_y = y0 + i * (cell_h + gap_y)
-        needed_h = line_h_main + max(0, len(lines) - 1) * line_h_sub
-        y_start = row_y + (cell_h - needed_h) // 2
-
-        for idx, line in enumerate(lines):
-            if idx == 0:
-                draw_text_with_emoji(img, (S(54), y_start), line, font_axis, "#000000", S(32), emoji_cache_dir)
-                y_start += line_h_main
-            else:
-                draw_text_with_emoji(img, (S(72), y_start), line, font_axis_sub, "#000000", S(28), emoji_cache_dir)
-                y_start += line_h_sub
-
-    total_label = "总时长"
-    gw, gh = measure(draw, font_total, total_label)
-    draw.text((total_x + (total_w - gw) / 2, top_h + (header_h - gh) / 2), total_label, fill="#000000", font=font_total)
-    for i, total in enumerate(totals):
-        py = y0 + i * (cell_h + gap_y)
-        txt = f"{round(total, 1)}h"
-        ttw, tth = measure(draw, font_total, txt)
-        draw.text((total_x + (total_w - ttw) / 2, py + (cell_h - tth) / 2), txt, fill="#000000", font=font_total)
-
-    share_label = "总时长占比"
-    gw, gh = measure(draw, font_total, share_label)
-    draw.text((share_x + (share_w - gw) / 2, top_h + (header_h - gh) / 2), share_label, fill="#000000", font=font_total)
-    all_hours = sum(totals)
-    for i, total in enumerate(totals):
-        py = y0 + i * (cell_h + gap_y)
-        share = total / all_hours * 100 if all_hours else 0.0
-        txt = f"{share:.1f}%"
-        ttw, tth = measure(draw, font_total, txt)
-        draw.text((share_x + (share_w - ttw) / 2, py + (cell_h - tth) / 2), txt, fill="#000000", font=font_total)
-
-    for j, g in enumerate(games):
-        gx = x0 + j * (cell_w + gap_x)
-        label = str(g)
-        max_w = cell_w - S(20)
-        lines = wrap_label(label, max_w, font_header, S(34))
-        line_h = S(34)
-        total_h = len(lines) * line_h
-        y_start = top_h + (header_h - total_h) / 2
-        for idx, line in enumerate(lines):
-            gw, _ = measure(draw, font_header, line)
-            draw_text_with_emoji(
-                img,
-                (gx + (cell_w - gw) / 2, y_start + idx * line_h),
-                line,
-                font_header,
-                "#000000",
-                S(34),
-                emoji_cache_dir,
-            )
-
-    for i in range(rows_n):
-        for j in range(cols):
-            v = matrix[i][j]
-            if v <= 0:
-                continue
-            stats = col_stats[j]
-            color_rgb, strength = pick_color(v, stats["avg"], stats["max_above"], stats["max_below"])
-            tile = render_glow_tile(cell_w, cell_h, color_rgb, strength)
-            px = x0 + j * (cell_w + gap_x)
-            py = y0 + i * (cell_h + gap_y)
-            img.paste(tile, (int(px), int(py)), tile)
-
-            txt = f"{round(v, 1)}h"
-            ttw, tth = measure(draw, font_cell, txt)
-            draw.text((px + (cell_w - ttw) / 2, py + (cell_h - tth) / 2), txt, fill=best_text_color(color_rgb), font=font_cell)
-
-    os.makedirs(os.path.dirname(save_path), exist_ok=True)
-    img.save(save_path)
+def gen(rows, games, save_path: str, title: str = "游戏时长排行", *, icons=None, steam_players=None):
+    image = render(rows, games, title, icons, steam_players)
+    files.save_pil_image(image, save_path, format="PNG")
     return save_path

@@ -11,12 +11,21 @@ from glorybond.time import monotonic_seconds
 
 
 _APP_ICON_ROOT = "https://shared.fastly.steamstatic.com/community_assets/images/apps/"
+_PLAYER_SUMMARIES_URL = "https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/"
 _AVATAR_URL = re.compile(
     r"https://(?:avatars\.(?:(?:akamai|fastly|cloudflare)\.)?steamstatic\.com/"
     r"|(?:steamcdn-a\.akamaihd\.net|cdn\.(?:akamai|cloudflare)\.steamstatic\.com)"
     r"/steamcommunity/public/images/avatars/[0-9a-f]{2}/)"
     r"[0-9a-f]{40}(?:_full|_medium)?\.jpg"
 )
+
+
+def steam_app_icon_url(app_id, digest):
+    """Both recent games and store items supply a public community icon hash."""
+    if (re.fullmatch(r"[1-9][0-9]{0,9}", str(app_id)) and int(app_id) < 2**32
+            and isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{40}", digest)):
+        return f"{_APP_ICON_ROOT}{app_id}/{digest}.jpg"
+    return None
 
 
 def steam_app_assets(app_ids):
@@ -37,7 +46,7 @@ def steam_app_assets(app_ids):
         if type(app_id) is not int or app_id not in ids:
             continue
         digest = (item.get("assets") or {}).get("community_icon") or ""
-        icon = f"{_APP_ICON_ROOT}{app_id}/{digest}.jpg" if re.fullmatch(r"[0-9a-f]{40}", digest) else None
+        icon = steam_app_icon_url(app_id, digest)
         assets[str(app_id)] = {"name": item.get("name"), "icon": icon}
     return assets
 
@@ -88,13 +97,12 @@ def steam_api_owned_games(api_key, steam_id):
 
 
 def steam_api_user_status(api_key, steam_id):
-    url = "https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/"
     params = {
         'key': api_key,
         'steamids': steam_id
     }
 
-    response = clash_request("GET", url, params=params, timeout=20)
+    response = clash_request("GET", _PLAYER_SUMMARIES_URL, params=params, timeout=20)
     data = response.json()
 
     players = data.get('response', {}).get('players', [])
@@ -102,6 +110,31 @@ def steam_api_user_status(api_key, steam_id):
         player = players[0]
         return player
     return {}
+
+
+def steam_player_names(api_key, steam_ids):
+    """Return only public persona names matched to the requested Steam accounts."""
+    ids = sorted({str(sid) for sid in steam_ids if re.fullmatch(r"[1-9][0-9]{0,19}", str(sid))})
+    names = {}
+    if not api_key:
+        return names
+    for start in range(0, len(ids), 100):
+        batch = ids[start:start + 100]
+        try:
+            response = clash_request("GET", _PLAYER_SUMMARIES_URL, timeout=4,
+                                     params={"key": api_key, "steamids": ",".join(batch)})
+            response.raise_for_status()
+            for player in response.json()["response"]["players"]:
+                if not isinstance(player, dict):
+                    continue
+                sid = str(player.get("steamid"))
+                name = player.get("personaname")
+                if sid in batch and isinstance(name, str) and name.strip():
+                    names[sid] = name.strip()
+        except Exception as exc:
+            # A failed batch must not drop playtime or log the key-bearing URL.
+            logging.warning("STEAM_RANK_NAMES_FAILED: %s", type(exc).__name__)
+    return names
 
 
 _TOKEN_CACHE = {}

@@ -89,7 +89,8 @@ def _gametime_rows(days, *, individual=None):
     ) if ranked else ({}, 0)
 
     raw_rows = []
-    all_games = set()
+    # Keep the existing name-based aggregation. Only the image reply needs artwork.
+    game_icons = {}
     realnames = sorted(ranked | set(runtime.steam_userlist))
     for realname in realnames:
         per_game = {}
@@ -108,6 +109,8 @@ def _gametime_rows(days, *, individual=None):
                 steam_hours += hours
                 game_name = game.get("name") or "Unknown"
                 per_game[game_name] = per_game.get(game_name, 0) + hours
+                if individual is None and not game_icons.get(game_name):
+                    game_icons[game_name] = zapi.steam_app_icon_url(game.get("appid"), game.get("img_icon_url"))
         total_hours = wzry_hours + steam_hours
         if total_hours <= 0:
             continue
@@ -119,8 +122,38 @@ def _gametime_rows(days, *, individual=None):
                 "games": per_game,
             }
         )
-        all_games.update(per_game)
-    return raw_rows, all_games
+        for name in per_game:
+            game_icons.setdefault(name, None)
+    return raw_rows, game_icons
+
+
+def _rank_icons(games, game_icons):
+    icons = {}
+    if "王者荣耀" in games:
+        icons["王者荣耀"] = zfile.load_online_status_icons().get("honor_of_kings")
+    sources = {game: game_icons[game] for game in games if game != "王者荣耀" and game_icons[game]}
+    if sources:
+        images = zfile.load_battle_report_images(sources.values(), download=zapi.steam_image_bytes)
+        icons.update({game: images[url] for game, url in sources.items() if url in images})
+    return icons
+
+
+def _steam_detail_players(raw_rows, runtime):
+    """Keep account-level playtime separate from the merged leaderboard identity."""
+    players = {}
+    ids = set()
+    for row in raw_rows:
+        for game, hours in row["games"].items():
+            if game == "王者荣耀":
+                continue
+            sid = str(runtime.steam_userlist.get(row["realname"]) or "")
+            ids.add(sid)
+            players.setdefault(game, []).append((sid, hours))
+    if not ids:
+        return {}
+    names = zapi.steam_player_names(runtime.confs["Steam"]["api_key"], ids)
+    return {game: [(names.get(sid, "未知昵称"), hours) for sid, hours in entries]
+            for game, entries in players.items()}
 
 
 def gametime_rank_process(days=14):
@@ -128,7 +161,7 @@ def gametime_rank_process(days=14):
     from glorybond.rendering.gen_gametime_table import merge_gametime_rows
 
     runtime = _runtime()
-    raw_rows, all_games = _gametime_rows(days)
+    raw_rows, game_icons = _gametime_rows(days)
     rows = merge_gametime_rows(
         raw_rows,
         getattr(runtime, "sameuser", {}),
@@ -141,10 +174,13 @@ def gametime_rank_process(days=14):
         str(ztime.current_epoch_microseconds())
     )
     picture_path = zfile.gametime_rank_image_path(filename_hash)
+    games = _sorted_games(rows, game_icons)
     gen_gametime_table.gen(
         rows,
-        _sorted_games(rows, all_games),
+        games,
         picture_path,
         title=f"最近{days}天游戏时长排行",
+        icons=_rank_icons(games, game_icons),
+        steam_players=_steam_detail_players(raw_rows, runtime),
     )
     return "", picture_path

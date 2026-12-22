@@ -1,8 +1,9 @@
 """QQ presence snapshot, drawn from the same player groups as the text reply."""
 
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image
 
 from glorybond.rendering import battle_cards as ui
+from glorybond.rendering.battle_cards import app_icon as _app_icon
 
 GREEN = "#10866e"
 BLUE = "#386baf"
@@ -14,14 +15,6 @@ MATCH_X, GAME_RIGHT = 684, 986
 MATCH_WIDTH = 334
 GROUP_X = 952
 GROUP_COLOR = "#31a78e"
-
-
-def _app_icon(card, image, left, cy, size):
-    side = size * ui.SCALE
-    mask = Image.new("L", (side, side))
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, side - 1, side - 1), round(side * .22), fill=255)
-    icon = ImageOps.fit(image, mask.size, method=Image.Resampling.LANCZOS)
-    card.image.paste(icon, ui._points(left, cy - size / 2), mask)
 
 
 def _panel(card, top, rows, icon, *, steam=False):
