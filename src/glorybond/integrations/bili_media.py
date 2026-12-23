@@ -15,6 +15,7 @@ import requests
 
 class BiliVideoError(RuntimeError):
     MESSAGES = {
+        "listing": "暂时无法获取该 UP 的公开视频列表，请稍后重试。",
         "invalid": "未识别到有效的 B站视频地址。",
         "unavailable": "B站视频下载失败。",
         "timeout": "B站视频下载超时，请稍后再试。",

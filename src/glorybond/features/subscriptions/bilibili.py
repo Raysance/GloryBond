@@ -374,7 +374,7 @@ def _bili_video_resolve_best_up(query):
 
 def bili_video_subscribe_user(user_qid, up_name, *, on_error=None):
     from glorybond import runtime as dmc
-    from glorybond.integrations.api import bilibili_search_videos_by_mid
+    from glorybond.integrations.api import BiliVideoError, bilibili_search_videos_by_mid
     from glorybond.time import time_r, time_to_str
 
     user_qid = str(user_qid)
@@ -401,10 +401,14 @@ def bili_video_subscribe_user(user_qid, up_name, *, on_error=None):
             resolved_mid,
             up_name=resolved_name,
             page_size=getattr(dmc, "BiliVideoApiPageSize", 20),
+            matched_user=best_up,
         )
     except Exception as error:
         if on_error:
             on_error(error)
+        if isinstance(error, BiliVideoError) and error.code == "listing":
+            return f"已匹配到 {resolved_name}({resolved_mid})，订阅未保存。{error}"
+        if on_error:
             return []
         return (
             f"B站视频接口暂时不可用：{resolved_name}({resolved_mid})，"
@@ -433,7 +437,6 @@ def bili_video_subscribe_user(user_qid, up_name, *, on_error=None):
     )
     latest = videos[0]
     prefix = f"订阅成功：{resolved_name}({resolved_mid})\n当前订阅数：{len(current_items)}"
-    from glorybond.integrations.api import BiliVideoError
     try:
         message = _bili_video_format_latest_message(resolved_name, latest)
     except Exception as error:
@@ -640,11 +643,18 @@ def bili_video_check_and_push(*, debug=False, on_error=None):
                     f"BILI_VIDEO_CARD_ERROR mid={up_mid} error={repr(error)}"
                 )
 
-            videos = bilibili_search_videos_by_mid(
-                up_mid,
-                up_name=up_name,
-                page_size=getattr(dmc, "BiliVideoApiPageSize", 20),
-            )
+            try:
+                videos = bilibili_search_videos_by_mid(
+                    up_mid,
+                    up_name=up_name,
+                    page_size=getattr(dmc, "BiliVideoApiPageSize", 20),
+                )
+            except BiliVideoError as error:
+                if not on_error:
+                    raise
+                on_error(error)
+                debug_lines.append(f"BILI_VIDEO_LOOKUP_FAILED mid={up_mid} error={error.code}")
+                continue
             debug_lines.append(
                 f"BILI_VIDEO_UP mid={up_mid} up={up_name} "
                 f"videos={len(videos)} subscribers={len(subscribers)}"

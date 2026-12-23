@@ -6,6 +6,7 @@ import urllib.parse
 
 import requests
 
+from glorybond.integrations.bili_media import BiliVideoError
 from glorybond.time import current_timestamp
 
 class BilibiliEsportsAPI:
@@ -91,13 +92,11 @@ class BilibiliVideoAPI:
         response.raise_for_status()
         payload = response.json()
         if not isinstance(payload, dict):
-            raise Exception(f"bilibili_video_api_error: non-dict response url={url} params={params}")
+            raise ValueError("bilibili_video_api_error: non-dict response")
         code = payload.get("code")
-        if code not in (0, "0", -101):
-            raise Exception(
-                f"bilibili_video_api_error: url={url} params={params} "
-                f"code={code} message={payload.get('message')!r}"
-            )
+        # The anonymous navigation response still carries the public WBI keys.
+        if code not in (0, "0") and not (path_or_url == "/x/web-interface/nav" and code in (-101, "-101")):
+            raise RuntimeError(f"bilibili_video_api_error: path={path_or_url} code={code}")
         return payload
 
     @classmethod
@@ -112,7 +111,7 @@ class BilibiliVideoAPI:
         img_key = img_url.rsplit("/", 1)[-1].split(".", 1)[0]
         sub_key = sub_url.rsplit("/", 1)[-1].split(".", 1)[0]
         if not img_key or not sub_key:
-            raise Exception(f"bilibili_video_wbi_error: empty wbi keys payload={payload}")
+            raise ValueError("bilibili_video_wbi_error: empty wbi keys")
         cls._wbi_keys = (img_key, sub_key)
         cls._wbi_keys_ts = now
         return cls._wbi_keys
@@ -161,6 +160,7 @@ class BilibiliVideoAPI:
                 "name": name,
                 "fans": int(row.get("fans") or 0),
                 "videos": int(row.get("videos") or 0),
+                "recent_videos": cls._account_videos(row.get("res"), mid, name),
                 "official_desc": str(official.get("desc") or ""),
                 "official_type": official.get("type"),
             })
@@ -182,12 +182,19 @@ class BilibiliVideoAPI:
 
     @classmethod
     def _video_from_search_row(cls, row):
+        if not isinstance(row, dict):
+            return None
         author = cls._strip_html(row.get("author"))
         bvid = str(row.get("bvid") or "").strip()
-        if not bvid:
+        if not re.fullmatch(r"BV[0-9A-Za-z]{10}", bvid):
             return None
         title = cls._strip_html(row.get("title"))
-        pubdate = row.get("pubdate") or row.get("senddate") or 0
+        try:
+            pubdate = int(row.get("created") or row.get("pubdate") or row.get("senddate") or 0)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if pubdate <= 0:
+            return None
         arcurl = str(row.get("arcurl") or "").replace("http://", "https://", 1)
         if not arcurl:
             arcurl = f"https://www.bilibili.com/video/{bvid}"
@@ -197,10 +204,26 @@ class BilibiliVideoAPI:
             "aid": str(row.get("aid") or row.get("id") or "").strip(),
             "bvid": bvid,
             "title": title,
-            "pubdate": int(pubdate or 0),
+            "pubdate": pubdate,
             "url": arcurl,
             "pic": str(row.get("pic") or ""),
         }
+
+    @classmethod
+    def _account_videos(cls, rows, mid, name):
+        """Space and user-search results can inherit the enclosing account's MID."""
+        videos = {}
+        if not isinstance(rows, list):
+            return []
+        for row in rows:
+            video = cls._video_from_search_row(row)
+            if not video or video["up_mid"] not in ("", mid):
+                continue
+            video["up_mid"] = mid
+            video["up_name"] = video["up_name"] or name
+            video["url"] = f"https://www.bilibili.com/video/{video['bvid']}"
+            videos[video["bvid"]] = video
+        return sorted(videos.values(), key=lambda item: item["pubdate"], reverse=True)
 
     @classmethod
     def search_videos(cls, keyword, *, page_size=20, page=1):
@@ -242,7 +265,7 @@ class BilibiliVideoAPI:
         target_count = max(1, int(page_size or 20))
         for page in range(1, 8):
             for video in cls.search_videos(up_name, page_size=20, page=page):
-                if str(video.get("up_mid") or "") == mid:
+                if video["up_mid"] == mid:
                     videos_by_bvid[video["bvid"]] = video
             if len(videos_by_bvid) >= target_count:
                 break
@@ -285,42 +308,53 @@ class BilibiliVideoAPI:
                 if callable(params):
                     params = params()
                 payload = cls._request_json(path, params=params, headers=headers)
-                return (((payload.get("data") or {}).get("list") or {}).get("vlist") or [])
+                data = payload.get("data") or {}
+                rows = (data.get("list") or {}).get("vlist")
+                count = (data.get("page") or {}).get("count")
+                if isinstance(rows, list) and (rows or count in (0, "0")):
+                    return rows
+                raise ValueError("Incomplete Bilibili space video list")
             except Exception as error:
                 last_error = error
         raise last_error
 
     @classmethod
-    def search_videos_by_mid(cls, mid, *, up_name=None, page_size=20):
+    def search_videos_by_mid(cls, mid, *, up_name=None, page_size=20, matched_user=None):
         mid = str(mid or "").strip()
         if not mid:
             raise ValueError("bilibili_video_search_error: empty mid")
         current_name = str(up_name or "").strip()
         size = max(1, min(int(page_size or 20), 50))
         try:
-            rows = cls._space_video_rows(mid, size)[:size]
+            rows = cls._space_video_rows(mid, size)
         except Exception:
-            return cls._search_videos_by_mid_from_keyword(mid, current_name, size)
-        videos = []
-        for row in rows:
-            bvid = str(row.get("bvid") or "").strip()
-            if not bvid:
-                continue
-            author = cls._strip_html(row.get("author")) or current_name
-            title = cls._strip_html(row.get("title"))
-            pubdate = row.get("created") or row.get("pubdate") or row.get("senddate") or 0
-            videos.append({
-                "up_name": author,
-                "up_mid": str(row.get("mid") or mid).strip(),
-                "aid": str(row.get("aid") or row.get("id") or "").strip(),
-                "bvid": bvid,
-                "title": title,
-                "pubdate": int(pubdate or 0),
-                "url": f"https://www.bilibili.com/video/{bvid}",
-                "pic": str(row.get("pic") or ""),
-            })
-        videos.sort(key=lambda item: int(item.get("pubdate") or 0), reverse=True)
-        return videos
+            rows = None
+        videos = cls._account_videos(rows, mid, current_name)
+        if videos:
+            return videos[:size]
+
+        # A new subscription already has the user search result. Later polls
+        # must look up the saved MID again, never the best name match.
+        if not matched_user or matched_user.get("mid") != mid:
+            try:
+                users = cls.search_users(current_name, page_size=20) if current_name else []
+            except Exception:
+                users = []
+            matched_user = next((user for user in users if user["mid"] == mid), {})
+        recent = matched_user.get("recent_videos")
+        if recent:
+            return recent[:size]
+        if rows == [] and not matched_user.get("videos"):
+            return []
+
+        # A bounded site-wide keyword search can prove a hit, never absence.
+        try:
+            videos = cls._search_videos_by_mid_from_keyword(mid, current_name, size)
+        except Exception:
+            videos = []
+        if videos:
+            return videos
+        raise BiliVideoError("listing")
 
 
 def bilibili_search_videos_by_exact_author(up_name, *, page_size=20):
@@ -335,5 +369,7 @@ def bilibili_get_user_card(mid):
     return BilibiliVideoAPI.get_user_card(mid)
 
 
-def bilibili_search_videos_by_mid(mid, *, up_name=None, page_size=20):
-    return BilibiliVideoAPI.search_videos_by_mid(mid, up_name=up_name, page_size=page_size)
+def bilibili_search_videos_by_mid(mid, *, up_name=None, page_size=20, matched_user=None):
+    return BilibiliVideoAPI.search_videos_by_mid(
+        mid, up_name=up_name, page_size=page_size, matched_user=matched_user,
+    )
