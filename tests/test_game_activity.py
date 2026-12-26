@@ -113,6 +113,32 @@ class GameActivityTests(unittest.TestCase):
         self.assertIn("最近2周没有游戏记录", result)
         self.assertIn("📈 占所有玩家总时长：0.0%", result)
 
+    def test_wallpaper_engine_is_excluded_before_recent_totals_and_ranking(self):
+        ZFUNC.steam_userlist = {"alice": "11", "bob": "12", "idle": "13"}
+        ZFUNC.fetch_history = lambda **kwargs: ({"alice": [{"Duration_Second": 3600}]}, 1)
+
+        def recent(key, steam_id):
+            games = [{"appid": 431960, "name": "Wallpaper Engine", "playtime_2weeks": 600}]
+            if steam_id != "13":
+                games.append({"appid": 10, "name": "Game", "playtime_2weeks": 60})
+            return games
+
+        ZAPI.steam_api_recent_games = recent
+        summary = ZFUNC.recentgames_process("alice")
+        self.assertIn("📊 总计时长：2.0h", summary)
+        self.assertIn("📈 占所有玩家总时长：66.7%", summary)
+        self.assertNotIn("Wallpaper Engine", summary)
+        with patch.object(ZAPI, "steam_player_names", return_value={}) as names, \
+             patch.object(GEN_GAMETIME, "gen") as generate:
+            ZFUNC.gametime_rank_process()
+        rows, games, _ = generate.call_args.args
+        self.assertEqual([(row["player"], row["total"]) for row in rows],
+                         [("Alice", 2), ("bob", 1)])
+        self.assertEqual(games, ["王者荣耀", "Game"])
+        self.assertEqual(generate.call_args.kwargs["steam_players"],
+                         {"Game": [("未知昵称", 1), ("未知昵称", 1)]})
+        names.assert_called_once_with("test-key", {"11", "12"})
+
     def test_rank_keeps_game_order_and_image_contract(self):
         generated = []
         ZFUNC.fetch_history = lambda **kwargs: (

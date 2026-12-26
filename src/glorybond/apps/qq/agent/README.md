@@ -372,6 +372,8 @@ QQ 前台聊天及定时 `agent` 任务共用 `hok_business` 类别。模型先�
 
 `steam_playtime_process(realname, start_date, end_date, appid?, offset?, limit?)` 只读取 PostgreSQL 每日 Steam 累计快照的日期范围差分，不在查询时请求 Steam。独立 Steam 玩家枚举包含仅绑定 Steam 的成员；返回逐游戏已知分钟、未知天数、完整性，指定 appid 可读每日明细。按北京时间含首尾，单次最多366天、到昨天为止，游戏分页20条，逐日明细分页31天；首日或缺基线不补造。采集并入 QQ scheduler 的王者 `dump_today` 批次（当前03:25），不在启动时额外采集；日期标签表示相邻凌晨批次之间的区间，结果用 `day_boundary_time` 明示，非零点自然日，原有 `game.read`、发现、披露、执行及去重保持。具体范围见[游戏时长](../../../../../docs/manual/chapters/metrics_game_time.md)。
 
+Steam 时长计算统一排除 Wallpaper Engine（appid 431960），包括旧两周汇总与每日历史快照查询；显式查询该 appid 返回不计入提示。
+
 底蕴改用共享的独立 `analyze_power_database`（`power_data`），直接查询整局 JSON 和全部参赛玩家，不再登记 `recent_power_process` / `power_rank_process`；QQ 固定底蕴命令保留。本地 Web 同样可使用新查询工具。
 
 扩展默认绑定可在 `build_hok_function_catalog()` 增加一个 `add()`，声明已有 zfunc

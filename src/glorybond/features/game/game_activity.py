@@ -103,6 +103,8 @@ def _gametime_rows(days, *, individual=None):
         steam_hours = 0.0
         if runtime.steam_userlist.get(realname):
             for game in steam_games.get(realname, []):
+                if zapi.steam_playtime_excluded(game.get("appid")):
+                    continue
                 hours = game.get("playtime_2weeks", 0) / 60.0
                 if hours <= 0:
                     continue

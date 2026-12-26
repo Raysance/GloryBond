@@ -12,12 +12,18 @@ from glorybond.time import monotonic_seconds
 
 _APP_ICON_ROOT = "https://shared.fastly.steamstatic.com/community_assets/images/apps/"
 _PLAYER_SUMMARIES_URL = "https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/"
+_EXCLUDED_PLAYTIME_APPIDS = frozenset({"431960"})  # Wallpaper Engine
 _AVATAR_URL = re.compile(
     r"https://(?:avatars\.(?:(?:akamai|fastly|cloudflare)\.)?steamstatic\.com/"
     r"|(?:steamcdn-a\.akamaihd\.net|cdn\.(?:akamai|cloudflare)\.steamstatic\.com)"
     r"/steamcommunity/public/images/avatars/[0-9a-f]{2}/)"
     r"[0-9a-f]{40}(?:_full|_medium)?\.jpg"
 )
+
+
+def steam_playtime_excluded(appid):
+    """Exclude non-game apps from every Steam playtime calculation."""
+    return str(appid) in _EXCLUDED_PLAYTIME_APPIDS
 
 
 def steam_app_icon_url(app_id, digest):
@@ -84,10 +90,16 @@ def steam_api_owned_games(api_key, steam_id):
         if type(count) is not int or count < 0 or not isinstance(games, list) or len(games) != count:
             raise ValueError("incomplete library")
         normalized = {}
+        seen = set()
         for game in games:
-            appid, minutes = game.get("appid"), game.get("playtime_forever")
-            if (type(appid) is not int or appid <= 0 or type(minutes) is not int or minutes < 0
-                    or str(appid) in normalized):
+            appid = game.get("appid")
+            if type(appid) is not int or appid <= 0 or appid in seen:
+                raise ValueError("invalid lifetime counter")
+            seen.add(appid)
+            if steam_playtime_excluded(appid):
+                continue
+            minutes = game.get("playtime_forever")
+            if type(minutes) is not int or minutes < 0:
                 raise ValueError("invalid lifetime counter")
             normalized[str(appid)] = {"name": str(game.get("name") or appid), "minutes": minutes}
         return normalized
@@ -304,7 +316,7 @@ def steam_api_recent_games(api_key, steam_id):
         # 获取游戏列表
         games = data.get('response', {}).get('games', [])
 
-        return games
+        return [game for game in games if not steam_playtime_excluded(game.get("appid"))]
 
         # game_info = {
         #     'name': game.get('name'),

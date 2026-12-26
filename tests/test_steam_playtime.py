@@ -95,6 +95,20 @@ class SteamPlaytimeTests(unittest.TestCase):
         disappeared = self.summary(rows, appid=20)
         self.assertIsNone(disappeared["games"][0]["known_minutes"])
 
+    def test_historical_wallpaper_snapshots_are_excluded_from_daily_results(self):
+        rows = [snapshot("2026-12-01", games={
+            "10": {"name": "Game", "minutes": 100},
+            "431960": {"name": "Wallpaper Engine", "minutes": 5000}}),
+            snapshot("2026-12-02", games={
+                "10": {"name": "Game", "minutes": 160},
+                "431960": {"name": "Wallpaper Engine", "minutes": 5600}})]
+        result = self.summary(rows, end="2026-12-01")
+        self.assertEqual(result["total_games"], 1)
+        self.assertEqual(result["games"][0]["known_minutes"], 60)
+        self.assertEqual(result["games"][0]["appid"], 10)
+        with self.assertRaisesRegex(ValueError, "不计入游戏时长"):
+            self.summary(rows, end="2026-12-01", appid=431960)
+
     def test_query_validates_before_storage_and_uses_current_account_binding(self):
         with patch.object(STEAM, "steam_userlist", {"player": "new-account"}), \
              patch.object(STEAM, "_now", return_value=datetime(2026, 12, 7, tzinfo=STEAM.ZONE)), \
@@ -110,6 +124,9 @@ class SteamPlaytimeTests(unittest.TestCase):
             read.assert_called_once_with("new-account", date(2026, 12, 1), date(2026, 12, 3))
             self.assertFalse(result["complete"])
             self.assertNotIn("new-account", json.dumps(result))
+            with self.assertRaisesRegex(ValueError, "不计入游戏时长"):
+                STEAM.steam_playtime_process("player", "2026-12-01", "2026-12-02", appid=431960)
+            read.assert_called_once()
 
     def test_game_and_daily_pages_are_explicit_and_fit_business_tool_budget(self):
         start = date(2025, 1, 1)
@@ -144,13 +161,17 @@ class SteamPlaytimeTests(unittest.TestCase):
                           if (account, start) in saved else []), \
              patch.object(STORE, "save_snapshot", side_effect=save), \
              patch.object(STEAM.api, "steam_api_owned_games", side_effect=[
-                 RuntimeError("https://api.test/?key=secret"), {"10": {"name": "Game", "minutes": 1000}}]) as read:
+                 RuntimeError("https://api.test/?key=secret"), {
+                     "10": {"name": "Game", "minutes": 1000},
+                     "431960": {"name": "Wallpaper Engine", "minutes": 9000}}]) as read:
             errors = []
             self.assertEqual(STEAM.collect_daily_snapshots(on_error=errors.append), {"saved": 1, "failed": 1, "skipped": 0})
             self.assertEqual(STEAM.collect_daily_snapshots(), {"saved": 0, "failed": 0, "skipped": 2})
             self.assertEqual(read.call_count, 2)
             self.assertNotIn("secret", str(errors) + str(saved))
             self.assertEqual(saved["one", date(2026, 12, 1)]["status"], "unavailable")
+            self.assertEqual(saved["two", date(2026, 12, 1)]["games"],
+                             {"10": {"name": "Game", "minutes": 1000}})
 
 
 class SteamAdapterTests(unittest.TestCase):
@@ -170,6 +191,10 @@ class SteamAdapterTests(unittest.TestCase):
     def test_valid_empty_and_full_libraries_and_request_contract(self):
         for payload, expected in [({"game_count": 0}, {}),
                 ({"game_count": 1, "games": [{"appid": 10, "name": "Game", "playtime_forever": 150}]},
+                 {"10": {"name": "Game", "minutes": 150}}),
+                ({"game_count": 2, "games": [
+                    {"appid": 431960, "name": "Wallpaper Engine"},
+                    {"appid": 10, "name": "Game", "playtime_forever": 150}]},
                  {"10": {"name": "Game", "minutes": 150}})]:
             response = Mock(json=lambda: {"response": payload})
             with patch.object(API, "clash_request", return_value=response) as request:
@@ -178,6 +203,14 @@ class SteamAdapterTests(unittest.TestCase):
                 self.assertEqual(request.call_args.kwargs["params"]["include_played_free_games"], 1)
                 self.assertEqual(request.call_args.kwargs["params"]["include_appinfo"], 1)
                 self.assertEqual(request.call_args.kwargs["params"]["steamid"], "one")
+
+    def test_recent_games_excludes_wallpaper_engine_by_appid(self):
+        response = Mock(json=lambda: {"response": {"games": [
+            {"appid": 431960, "name": "Localized name", "playtime_2weeks": 600},
+            {"appid": 10, "name": "Game", "playtime_2weeks": 60}]}})
+        with patch.object(API, "clash_request", return_value=response):
+            self.assertEqual(API.steam_api_recent_games("secret", "one"),
+                             [{"appid": 10, "name": "Game", "playtime_2weeks": 60}])
 
 
 if __name__ == "__main__":

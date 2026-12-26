@@ -11,6 +11,7 @@ from glorybond.integrations.bili_media import BiliVideoError, download_bili_vide
 from glorybond.integrations.steam import (
     steam_api_owned_games, steam_api_recent_games, steam_api_rich_presence, steam_api_user_status,
     steam_app_assets, steam_app_icon_url, steam_avatar_url, steam_image_bytes, steam_player_names,
+    steam_playtime_excluded,
 )
 from glorybond.integrations.service_health import service_health_http
 from glorybond.integrations.qq_profiles import qq_avatar_bytes
@@ -49,6 +50,7 @@ __all__ = [
     "steam_avatar_url",
     "steam_image_bytes",
     "steam_player_names",
+    "steam_playtime_excluded",
     "qq_avatar_bytes",
     "tianyuanzhiyi_hero_avatars_api",
     "tianyuanzhiyi_matchup_api",

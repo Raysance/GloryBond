@@ -44,6 +44,8 @@ def collect_daily_snapshots(*, on_error=None):
                 if on_error:
                     on_error(RuntimeError("Steam 每日快照采集失败，该日保留未知时长"))
                 continue
+            games = {key: game for key, game in games.items()
+                     if not api.steam_playtime_excluded(key)}
             observed_at = _now()
             if store.save_snapshot(steam_id, observed_at.date(), observed_at, games):
                 result["saved"] += 1
@@ -68,9 +70,11 @@ def summarize_snapshots(rows, start, end, *, appid=None, offset=0, limit=20):
     remain unknown. We do not interpolate outages or use first-seen lifetime as
     a day's playtime. Explicit observed times retain the approximation boundary.
     """
+    if appid is not None and api.steam_playtime_excluded(appid):
+        raise ValueError("Wallpaper Engine 不计入游戏时长统计")
     snapshots = {row["snapshot_date"]: row for row in rows}
     names = {key: game["name"][:100] for row in rows if row["status"] == "ok"
-             for key, game in row["games"].items()}
+             for key, game in row["games"].items() if not api.steam_playtime_excluded(key)}
     if appid is not None:
         key = str(appid)
         names = {key: names.get(key, key)}
@@ -143,6 +147,8 @@ def steam_playtime_process(realname, start_date, end_date, appid=None, offset=0,
         raise ValueError("分页参数无效")
     if appid is not None and (type(appid) is not int or appid <= 0):
         raise ValueError("appid须为正整数")
+    if appid is not None and api.steam_playtime_excluded(appid):
+        raise ValueError("Wallpaper Engine 不计入游戏时长统计")
     rows = store.read_snapshots(steam_userlist[realname], start, end + timedelta(days=1))
     return {"player_key": realname,
             **summarize_snapshots(rows, start, end, appid=appid, offset=offset, limit=limit)}
