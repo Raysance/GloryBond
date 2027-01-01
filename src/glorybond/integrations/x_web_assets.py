@@ -1,6 +1,7 @@
 """Bounded, inert discovery of X's public x-web modules and Relay queries."""
 
 import asyncio
+import json
 import re
 from collections import OrderedDict
 from threading import Lock
@@ -20,6 +21,7 @@ _JS_TOKEN = re.compile(
 )
 _MAX_SCRIPTS = 96
 _MAX_ENTRY_IMPORTS = 64
+_MAX_IMPORT_MAP_BYTES = 256 * 1024
 _MAX_LOADER_PREFIX = 8192
 _QUERY = re.compile(
     r'params\s*:\s*\{\s*id\s*:\s*' + _LITERAL
@@ -125,23 +127,60 @@ def _route_loader(source, route):
 
 
 def _asset_url(value, base="https://x.com"):
-    url = urljoin(base, value)
-    parsed = urlparse(url)
+    try:
+        url = urljoin(base, value)
+        parsed = urlparse(url)
+    except (TypeError, ValueError):
+        raise XWebError("X 网页脚本地址结构变化，本次保留游标") from None
     if (parsed.scheme != "https" or parsed.netloc != "abs.twimg.com"
             or not re.fullmatch(r'/x-web/x-web/(?:assets/)?[\w.-]+\.js', parsed.path)
-            or parsed.query or parsed.fragment):
+            or parsed.params or parsed.query or parsed.fragment):
         raise XWebError("X 网页脚本地址结构变化，本次保留游标")
     return url
 
 
+def _page_imports(page):
+    """Read exact module URL replacements from this document only."""
+    imports = {}
+    remaining = _MAX_IMPORT_MAP_BYTES
+    for tag in page.select('script[type="importmap"]'):
+        raw = tag.string or ""
+        remaining -= len(raw.encode("utf-8"))
+        if remaining < 0:
+            raise XWebError("X 网页脚本映射超过大小预算，本次保留游标")
+        try:
+            data = json.loads(raw)
+        except (ValueError, RecursionError):
+            raise XWebError("X 网页脚本映射解析失败，本次保留游标") from None
+        if not isinstance(data, dict) or not isinstance(data.get("imports", {}), dict):
+            raise XWebError("X 网页脚本映射结构变化，本次保留游标")
+        for url, target in data.get("imports", {}).items():
+            if url in imports and imports[url] != target:
+                raise XWebError("X 网页脚本映射冲突，本次保留游标")
+            imports[url] = target
+    return imports
+
+
 class XWebAssets:
-    def __init__(self, entry, session, headers):
-        self.entry = _asset_url(entry)
+    def __init__(self, entry, session, headers, *, page=None):
+        self._imports = _page_imports(page) if page is not None else {}
+        self.entry = self._resolve(entry)
         self.session, self.headers = session, headers
         self.sources, self.queries = {}, {}
         self._requested = set()
         self._bytes = 0
         self._downloads = asyncio.Semaphore(4)
+
+    def _resolve(self, path, base="https://x.com"):
+        # Match once, after resolving against the importing module's real URL.
+        # Only selected JS imports are fetched. Cache keys use the final URL.
+        url = _asset_url(path, base)
+        if url not in self._imports:
+            return url
+        target = self._imports[url]
+        if not isinstance(target, str):
+            raise XWebError("X 网页脚本映射结构变化，本次保留游标")
+        return _asset_url(target)
 
     async def load(self, url):
         url = _asset_url(url)
@@ -178,13 +217,13 @@ class XWebAssets:
         return source
 
     def imports(self, source, base):
-        return list(dict.fromkeys(_asset_url(path, base) for path in _IMPORT.findall(source)))
+        return list(dict.fromkeys(self._resolve(path, base) for path in _IMPORT.findall(source)))
 
     async def bootstrap(self):
         source = await self.load(self.entry)
         # Only entry dependencies, not its entire lazy route graph.
         static = _STATIC_IMPORT.findall(source)
-        urls = list(dict.fromkeys(_asset_url(path, self.entry) for path in static))
+        urls = list(dict.fromkeys(self._resolve(path, self.entry) for path in static))
         if len(urls) > _MAX_ENTRY_IMPORTS:
             raise XWebError("X 网页入口依赖结构变化，本次保留游标")
         tasks = [asyncio.create_task(self.load(url)) for url in urls]
@@ -201,23 +240,24 @@ class XWebAssets:
             for marker in re.finditer(r'["\'`]x-client-transaction-id["\'`]', source):
                 imports = re.findall(r'\bimport\s*\(\s*' + _LITERAL, source[max(0, marker.start()-2000):marker.start()])
                 if imports:
-                    return await self.load(_asset_url(imports[-1], url))
+                    return await self.load(self._resolve(imports[-1], url))
         raise XWebError("X 网页缺少 transaction 资源映射，本次保留游标")
 
     async def query(self, name):
         if name in self.queries:
             return self.queries[name]
-        routes = {"UserOriginalsTimeline": "/$username/_profile/", "UserTweets": "/$username/_profile/all"}
+        routes = {"UserByScreenName": "/$username/_profile",
+                  "UserOriginalsTimeline": "/$username/_profile/", "UserTweets": "/$username/_profile/all"}
         seed = None
         for url, source in list(self.sources.items()):
             if name in routes:
                 path = _route_loader(source, routes[name])
                 if path:
-                    seed = _asset_url(path, url)
+                    seed = self._resolve(path, url)
             elif name == "TweetDetail":
                 marker = re.search(r'\{\s*preloadConversation\s*:\s*\w+\s*\}\s*=\s*await\s+import\s*\(\s*' + _LITERAL, source)
                 if marker:
-                    seed = _asset_url(marker[1], url)
+                    seed = self._resolve(marker[1], url)
             if seed:
                 break
         if seed:

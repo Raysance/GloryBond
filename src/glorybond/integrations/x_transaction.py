@@ -47,7 +47,7 @@ class XWebTransaction(ClientTransaction):
         self.home_page_response = BeautifulSoup(response.content, "html.parser")
         entry = re.search(r'''\bentryHref\s*=\s*["'](https://abs\.twimg\.com/[^"']+)["']''', str(self.home_page_response))
         if entry:
-            self.assets = XWebAssets(entry[1], session, headers)
+            self.assets = XWebAssets(entry[1], session, headers, page=self.home_page_response)
             await self.assets.bootstrap()
         self.DEFAULT_ROW_INDEX, self.DEFAULT_KEY_BYTES_INDICES = await self.get_indices(
             self.home_page_response, session, headers,

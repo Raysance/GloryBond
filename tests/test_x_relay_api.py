@@ -258,6 +258,70 @@ class RelayAssetTests(unittest.IsolatedAsyncioTestCase):
         await other.bootstrap()
         self.assertEqual(len(self.seen), before)
 
+    def mapped_page(self, imports):
+        return ('<script type="importmap">' + json.dumps({'imports': imports}) + '</script>'
+                f'<script>const entryHref="{self.base}entry-test.js";</script>')
+
+    async def test_home_import_map_resolves_static_and_lazy_modules_only_when_referenced(self):
+        runtime, user_query = self.sources['assets/runtime-test.js'].split('const q=')
+        self.sources['assets/runtime-test.js'] = runtime + '''
+            function profile(){
+                load=()=>import("./profile-loader.js"),
+                ui=()=>import("./unused-test.js"),
+                page=route("/$username/_profile")({loader:lazy(load,"loader"),component:lazy(ui,"component")})
+            }
+        '''
+        self.sources['assets/profile-loader.js'] = 'export{q}from"./user-query.js";'
+        self.sources['assets/user-query.js'] = 'const q=' + user_query
+        # None of the original asset names exist on the CDN.
+        imports = {self.base + 'assets/unused-test.js': self.base + 'assets/unused-v2.js',
+                   self.base + 'assets/a.css': self.base + 'assets/b.css'}
+        for path in list(self.sources):
+            if path.startswith('assets/'):
+                target = path.replace('.js', '-v2.js')
+                imports[self.base + path] = self.base + target
+                self.sources[target] = self.sources.pop(path)
+        self.sources['https://x.com/home'] = self.mapped_page(imports)
+        transaction = TRANSACTION.XWebTransaction()
+        with patch.object(transaction, 'get_key'), patch.object(transaction, 'get_key_bytes'), \
+             patch.object(transaction, 'get_animation_key'):
+            await transaction.init(self.session, {})
+        assets = transaction.assets
+        self.assertEqual(await assets.query('UserByScreenName'), ('user-id', [AUTH_PROVIDER]))
+        self.assertEqual((await assets.query('UserOriginalsTimeline'))[0], 'original-id')
+        self.assertEqual((await assets.query('UserTweets'))[0], 'all-id')
+        self.assertEqual((await assets.query('TweetDetail'))[0], 'detail-id')
+        requested = {str(r.url) for r in self.seen if r.url.host == 'abs.twimg.com'}
+        self.assertEqual(requested, {self.base + path for path in self.sources if path.endswith('.js')})
+        self.assertEqual(set(ASSETS._CACHE), requested)
+        self.assertTrue(all('cookie' not in r.headers for r in self.seen if r.url.host == 'abs.twimg.com'))
+
+    async def test_import_map_is_document_local_and_not_recursive(self):
+        original = self.base + 'assets/runtime-test.js'
+        version = self.base + 'assets/runtime-new.js'
+        self.sources['assets/runtime-new.js'] = self.sources['assets/runtime-test.js'].replace('user-id', 'new-id')
+        await self.assets.bootstrap()
+        page = BeautifulSoup(self.mapped_page({original: version, version: original}), 'html.parser')
+        updated = ASSETS.XWebAssets(self.assets.entry, self.session, {}, page=page)
+        await updated.bootstrap()
+        self.assertEqual((await updated.query('UserByScreenName'))[0], 'new-id')
+        self.assertEqual((await self.assets.query('UserByScreenName'))[0], 'user-id')
+        self.assertEqual([str(r.url) for r in self.seen], [self.assets.entry, original, version])
+
+    async def test_invalid_maps_and_unsafe_destinations_fail_without_fetching_unmapped_assets(self):
+        original = self.base + 'assets/runtime-test.js'
+        for target in [None, {}, 'https://evil.test/file.js', self.base + 'file.js?secret=value',
+                       self.base + 'file.js;param', 'https://[invalid/asset.js']:
+            page = BeautifulSoup(self.mapped_page({original: target}), 'html.parser')
+            with self.subTest(target=target), self.assertRaisesRegex(API.XWebError, '保留游标'):
+                await ASSETS.XWebAssets(self.assets.entry, self.session, {}, page=page).bootstrap()
+        self.assertEqual([str(r.url) for r in self.seen], [self.assets.entry])
+        for html in ['<script type="importmap">{</script>', self.mapped_page([]),
+                     self.mapped_page({original: original}) + self.mapped_page({original: self.base + 'v2.js'}),
+                     self.mapped_page({'a': 'x' * ASSETS._MAX_IMPORT_MAP_BYTES})]:
+            with self.assertRaisesRegex(API.XWebError, '脚本映射'):
+                ASSETS.XWebAssets(self.assets.entry, self.session, {}, page=BeautifulSoup(html, 'html.parser'))
+
     async def test_signature_indices_support_obfuscated_wrappers_and_reject_changed_count(self):
         await self.assets.bootstrap()
         transaction = TRANSACTION.XWebTransaction()
